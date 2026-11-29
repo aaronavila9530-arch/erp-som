@@ -11,6 +11,12 @@
     if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'No se pudo guardar. Revise los datos o contacte al administrador.');
     return data;
   }
-  await SOMTally.mount(root,{user:'patricia.omier',company:'MCI-CR',headers,url,
-    getJSON:path=>request(path),postJSON:(path,body)=>request(path,'POST',body),sendJSON:(method,path,body)=>request(path,method,body)});
+  try {
+    const identity=await request('/tally/bootstrap');
+    if(!identity.username||identity.company!=='MCI-CR')throw Error('No se pudo validar el titular del enlace.');
+    document.querySelector('header strong').textContent='MCI - '+identity.username;
+    document.title='Tally MCI - '+identity.username;
+    await SOMTally.mount(root,{user:identity.username,company:identity.company,headers,url,
+      getJSON:path=>request(path),postJSON:(path,body)=>request(path,'POST',body),sendJSON:(method,path,body)=>request(path,method,body)});
+  } catch(err) {root.textContent=err.message;}
 })();

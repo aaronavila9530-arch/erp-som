@@ -6,12 +6,15 @@ const assets=path.resolve(__dirname,'../assets/tally');
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];let saved;
   page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    localStorage.setItem('som:tally:patricia.omier:MCI-CR:2:1:backup:patricia',JSON.stringify({revision:0,baseRows:[],rows:[{id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',spc:'PATRICIA PRIVATE DRAFT'}],updatedAt:Date.now()}));
+  });
   await page.route('https://tally.test/**',route=>{
    const request=route.request(),url=new URL(request.url());
    if(url.pathname.includes('/api/')){
     assert.equal(request.headers()['x-tally-token'],'a'.repeat(43));
     assert.equal(request.headers()['x-user'],undefined);
-    if(url.pathname.endsWith('bootstrap'))return route.fulfill({json:{projects:[{id:2,name:'MV LAURA',holds:[1,4]},{id:3,name:'OTHER MCI',holds:[1]}],drivers:[],companies:['AEGRA'],services:[],editable:true,restricted:true}});
+    if(url.pathname.endsWith('bootstrap'))return route.fulfill({json:{username:'sharon.orocu',company:'MCI-CR',projects:[{id:2,name:'MV LAURA',holds:[1,4]},{id:3,name:'OTHER MCI',holds:[1]}],drivers:[],companies:['AEGRA'],services:[],editable:true,restricted:true}});
     if(request.method()==='PUT'){saved=request.postDataJSON();return route.fulfill({json:{revision:1}});}
     return route.fulfill({json:{revision:0,drivers:[],rows:[]}});
    }
@@ -20,6 +23,10 @@ const assets=path.resolve(__dirname,'../assets/tally');
   });
   await page.goto('https://tally.test/tally-access#'+'a'.repeat(43));
   await page.getByRole('tab',{name:'Bodega 1',exact:true}).waitFor();
+  assert.equal(await page.locator('header strong').innerText(),'MCI - sharon.orocu');
+  assert.equal(await page.title(),'Tally MCI - sharon.orocu');
+  assert.equal(await page.getByText('PATRICIA PRIVATE DRAFT',{exact:true}).count(),0);
+  assert(await page.evaluate(()=>localStorage.getItem('som:tally:patricia.omier:MCI-CR:2:1:backup:patricia')));
   for(const id of ['tallyNew','tallySettings','tallyCatalog','tallyHistory'])assert.equal(await page.locator('#'+id).isVisible(),false);
   const cell=page.locator('.tabulator-row [tabulator-field="spc"]').first();
   await cell.dblclick();await cell.locator('input').fill('123');await cell.locator('input').press('Enter');

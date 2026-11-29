@@ -493,20 +493,20 @@
     $('#tallyDraft').onclick=()=>download(new Blob([JSON.stringify({project:current,hold,revision,rows:payloadRows(grid.getData())},null,2)],{type:'application/json'}),`Tally-${current.id}-bodega-${hold}-borrador.json`);
     $('#tallyExcel').onclick=wrap(async()=>{if(!await flush())return;const path=`/tally/projects/${current.id}/excel`;const resp=await fetch(api.url?api.url(path):path,{headers:api.headers()});if(!resp.ok)throw Error('No se pudo exportar');const disposition=resp.headers.get('Content-Disposition')||'';const encoded=disposition.match(/filename\*=UTF-8''([^;]+)/i),plain=disposition.match(/filename="([^"]+)"/i);download(await resp.blob(),encoded?decodeURIComponent(encoded[1]):plain?plain[1]:`Tally Control ${current.name}.xlsx`);});
     if(api.manageAccess){
-      const button=document.createElement('button');button.textContent='Acceso Patricia';$('.tally-toolbar .tally-actions:last-child').append(button);
+      const button=document.createElement('button');button.textContent='Enlaces de acceso';$('.tally-toolbar .tally-actions:last-child').append(button);
       button.onclick=wrap(async()=>{
         const links=await api.getJSON('/tally/access-links');
-        const d=dialog('Acceso Tally MCI - Patricia', '<button id="issueLink">Crear enlace (90 dias)</button><p id="newLink"></p><div id="accessLinks"></div>');
+        const d=dialog('Acceso exclusivo a Tally MCI', '<label>Usuario registrado<input id="linkUsername" value="patricia.omier" autocomplete="off"></label><button id="issueLink">Crear enlace (90 dias)</button><p id="newLink"></p><div id="accessLinks"></div>');
         d.querySelector('#issueLink').onclick=wrap(async()=>{
           const issue=d.querySelector('#issueLink');issue.disabled=true;
           try{
-            const created=await api.postJSON('/tally/access-links',{});
+            const created=await api.postJSON('/tally/access-links',{username:d.querySelector('#linkUsername').value.trim()});
             const a=document.createElement('a');a.href=location.origin+created.path;a.textContent=a.href;a.style.overflowWrap='anywhere';
             d.querySelector('#newLink').replaceChildren(a);
           }catch(err){issue.disabled=false;d.querySelector('[role=alert]').textContent=err.message;}
         });
         for(const link of links){
-          const p=document.createElement('p');p.textContent=`Enlace ${link.id} - vence ${new Date(link.expires_at).toLocaleDateString()} `;
+          const p=document.createElement('p');p.textContent=`${link.username} - Enlace ${link.id} - vence ${new Date(link.expires_at).toLocaleDateString()} `;
           if(!link.revoked_at){const revoke=document.createElement('button');revoke.textContent='Revocar';revoke.onclick=wrap(async()=>{await api.sendJSON('DELETE',`/tally/access-links/${link.id}`);revoke.disabled=true;revoke.textContent='Revocado';});p.append(revoke);}
           d.querySelector('#accessLinks').append(p);
         }

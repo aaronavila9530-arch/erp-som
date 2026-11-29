@@ -4,6 +4,7 @@ import secrets
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
 from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel, Field
 from database import get_db
 from security.gmail_access import require_gmail_admin
 from routers import tally
@@ -34,25 +35,31 @@ def access(x_tally_token: str = Header(default=''), conn=Depends(get_db)):
         row = cur.fetchone()
     if not row:
         raise HTTPException(401, 'Enlace invalido, vencido o revocado')
-    return dict(company='MCI-CR', user=f"{row['username']} (enlace tally {row['id']})", editable=True)
+    return dict(company='MCI-CR', username=row['username'], user=f"{row['username']} (enlace tally {row['id']})", editable=True)
+
+
+class LinkInput(BaseModel):
+    username: str = Field(default='patricia.omier', min_length=1, max_length=150)
 
 
 @router.post('/tally/access-links')
-def issue(principal=Depends(require_gmail_admin), conn=Depends(get_db)):
+def issue(body: LinkInput, principal=Depends(require_gmail_admin), conn=Depends(get_db)):
     if principal['company'] != 'MCI-CR':
         raise HTTPException(403, 'Seleccione MCI')
     schema(conn)
     token = secrets.token_urlsafe(32)
+    username = body.username.strip().lower()
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("SELECT usuario FROM usuarios WHERE lower(trim(usuario))='patricia.omier' AND activo IS TRUE")
-        if not cur.fetchone():
-            raise HTTPException(409, 'Patricia Omier no tiene un registro activo')
+        cur.execute("SELECT usuario FROM usuarios WHERE lower(trim(usuario))=%s AND activo IS TRUE", (username,))
+        users = cur.fetchall()
+        if len(users) != 1:
+            raise HTTPException(409, 'Seleccione un usuario activo y unico')
         cur.execute('''INSERT INTO tally_access_links(token_hash,username,company_code,created_by,expires_at)
-            VALUES(%s,'patricia.omier','MCI-CR',%s,NOW()+INTERVAL '90 days') RETURNING id,expires_at''',
-            (hashlib.sha256(token.encode()).hexdigest(), principal['user']))
+            VALUES(%s,%s,'MCI-CR',%s,NOW()+INTERVAL '90 days') RETURNING id,expires_at''',
+            (hashlib.sha256(token.encode()).hexdigest(), username, principal['user']))
         result = dict(cur.fetchone())
     conn.commit()
-    return {**result, 'path': '/tally-access#' + token}
+    return {**result, 'username': username, 'path': '/tally-access#' + token}
 
 
 @router.get('/tally/access-links')
@@ -92,7 +99,7 @@ def bootstrap(ctx=Depends(access), conn=Depends(get_db)):
         projects = cur.fetchall()
         cur.execute('SELECT name FROM tally_companies WHERE company_code=%s ORDER BY name', (ctx['company'],))
         companies = [r['name'] for r in cur.fetchall()]
-    return dict(projects=projects, companies=companies, services=[], drivers=[], editable=True, restricted=True)
+    return dict(projects=projects, companies=companies, services=[], drivers=[], editable=True, restricted=True, username=ctx['username'], company=ctx['company'])
 
 
 @router.get('/tally-access/api/projects/{pid}/sheets/{hold}')
