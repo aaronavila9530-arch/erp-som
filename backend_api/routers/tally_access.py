@@ -1,6 +1,8 @@
 """Revocable bearer capabilities limited to existing MCI tally sheets."""
 import hashlib
 import secrets
+import re
+import bcrypt
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
 from psycopg2.extras import RealDictCursor
@@ -40,6 +42,8 @@ def access(x_tally_token: str = Header(default=''), conn=Depends(get_db)):
 
 class LinkInput(BaseModel):
     username: str = Field(default='patricia.omier', min_length=1, max_length=150)
+    create_link_only: bool = False
+    display_name: str = Field(default='', max_length=150)
 
 
 @router.post('/tally/access-links')
@@ -49,7 +53,24 @@ def issue(body: LinkInput, principal=Depends(require_gmail_admin), conn=Depends(
     schema(conn)
     token = secrets.token_urlsafe(32)
     username = body.username.strip().lower()
+    if body.create_link_only and (not re.fullmatch(r'[a-z0-9._-]{4,40}', username) or not body.display_name.strip()):
+        raise HTTPException(422, 'Indique usuario valido y nombre para la identidad de enlace')
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if body.create_link_only:
+            from routers.user_admin import _ensure_tables, _audit
+            _ensure_tables(cur)
+            cur.execute("SELECT usuario FROM usuarios WHERE lower(trim(usuario))=%s", (username,))
+            if cur.fetchone():
+                raise HTTPException(409, 'El usuario ya existe; no se modifico. Desmarque crear identidad para usarlo.')
+            # No login password is delivered or retained. Only the scoped link is usable.
+            password_hash = bcrypt.hashpw(secrets.token_urlsafe(48).encode(), bcrypt.gensalt()).decode()
+            cur.execute('''INSERT INTO usuarios(usuario,pass_hash,rol,activo,pass_temp,intentos,
+                bloqueado,totp_enabled,nombre,fecha_ingreso)
+                VALUES(%s,%s,'user',TRUE,FALSE,0,TRUE,FALSE,%s,CURRENT_DATE)''',
+                (username,password_hash,body.display_name.strip()))
+            cur.execute('''INSERT INTO user_module_permissions(usuario,module_code,action_code,allowed,updated_by)
+                VALUES(%s,'informes','tally_link',TRUE,%s)''', (username,principal['user']))
+            _audit(cur,principal['user'],username,'CREATE_TALLY_LINK_IDENTITY',{'scope':'MCI-CR Tally only'})
         cur.execute("SELECT usuario FROM usuarios WHERE lower(trim(usuario))=%s AND activo IS TRUE", (username,))
         users = cur.fetchall()
         if len(users) != 1:

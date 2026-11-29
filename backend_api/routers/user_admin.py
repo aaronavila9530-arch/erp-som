@@ -151,6 +151,7 @@ MODULE_ACTIONS_BY_MODULE = {
         {"code": "download", "label": "Exportar/descargar"},
     ],
     "informes": [
+        {"code": "tally_link", "label": "Identidad exclusiva de enlace Tally (sin acceso general)"},
         {"code": "view", "label": "Ver Informes"},
         {"code": "generate", "label": "Generar informes"},
         {"code": "review", "label": "Revisar informes"},

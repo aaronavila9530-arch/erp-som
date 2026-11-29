@@ -83,5 +83,27 @@ class AccessTests(unittest.TestCase):
         self.assertIn('WHERE id=%s',sql)
         self.assertEqual(args,(8,))
 
+    def test_new_link_only_identity_has_no_general_permissions(self):
+        self.app.dependency_overrides[mod.require_gmail_admin]=lambda:{'company':'MCI-CR','user':'admin'}
+        self.cur.fetchone.side_effect=[None,{'id':9,'expires_at':'2027-02-27'}]
+        self.cur.fetchall.return_value=[{'usuario':'sharon.orocu'}]
+        response=self.client.post('/tally/access-links',json={'username':'sharon.orocu','display_name':'Sharon Orocu','create_link_only':True})
+        self.assertEqual(response.status_code,200)
+        calls=[call.args for call in self.cur.execute.call_args_list]
+        users=[(sql,args) for sql,*rest in calls for args in rest if 'INSERT INTO usuarios(' in sql]
+        self.assertEqual(len(users),1)
+        self.assertIn("'user',TRUE,FALSE,0,TRUE,FALSE",users[0][0])
+        grants=[sql for sql,*args in calls if 'INSERT INTO user_module_permissions(' in sql]
+        self.assertEqual(len(grants),1)
+        self.assertIn("'informes','tally_link'",grants[0])
+        self.assertNotIn('password',response.json())
+
+    def test_link_only_cannot_replace_existing_user(self):
+        self.app.dependency_overrides[mod.require_gmail_admin]=lambda:{'company':'MCI-CR','user':'admin'}
+        self.cur.fetchone.return_value={'usuario':'patricia.omier'}
+        response=self.client.post('/tally/access-links',json={'username':'patricia.omier','display_name':'Other','create_link_only':True})
+        self.assertEqual(response.status_code,409)
+        self.assertFalse(any('INSERT INTO usuarios(' in str(c) for c in self.cur.execute.call_args_list))
+
 
 if __name__=='__main__':unittest.main()

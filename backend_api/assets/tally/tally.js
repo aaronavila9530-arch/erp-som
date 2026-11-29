@@ -496,11 +496,11 @@
       const button=document.createElement('button');button.textContent='Enlaces de acceso';$('.tally-toolbar .tally-actions:last-child').append(button);
       button.onclick=wrap(async()=>{
         const links=await api.getJSON('/tally/access-links');
-        const d=dialog('Acceso exclusivo a Tally MCI', '<label>Usuario registrado<input id="linkUsername" value="patricia.omier" autocomplete="off"></label><button id="issueLink">Crear enlace (90 dias)</button><p id="newLink"></p><div id="accessLinks"></div>');
+        const d=dialog('Acceso exclusivo a Tally MCI', '<label>Usuario<input id="linkUsername" value="patricia.omier" autocomplete="off"></label><label><input type="checkbox" id="linkOnly"> Crear identidad nueva solo para enlace Tally</label><label>Nombre de la persona<input id="linkName" autocomplete="off"></label><button id="issueLink">Crear enlace (90 dias)</button><p id="newLink"></p><div id="accessLinks"></div>');
         d.querySelector('#issueLink').onclick=wrap(async()=>{
           const issue=d.querySelector('#issueLink');issue.disabled=true;
           try{
-            const created=await api.postJSON('/tally/access-links',{username:d.querySelector('#linkUsername').value.trim()});
+            const created=await api.postJSON('/tally/access-links',{username:d.querySelector('#linkUsername').value.trim(),create_link_only:d.querySelector('#linkOnly').checked,display_name:d.querySelector('#linkName').value.trim()});
             const a=document.createElement('a');a.href=location.origin+created.path;a.textContent=a.href;a.style.overflowWrap='anywhere';
             d.querySelector('#newLink').replaceChildren(a);
           }catch(err){issue.disabled=false;d.querySelector('[role=alert]').textContent=err.message;}
