@@ -64,5 +64,13 @@ class DraftBoundaryTests(unittest.TestCase):
     def test_invalid_zip_rejected(self):
         with self.assertRaises(ValueError):calc.package(b'not an Excel')
 
+    def test_covered_formulas_are_dormant(self):
+        sheet=calc.ET.fromstring(f'''<worksheet xmlns="{calc.NS}">
+          <sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c>
+          <c r="B1"><f>9+9</f><v>18</v></c></row></sheetData>
+          <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>''')
+        self.assertEqual([c.get('r') for c in calc.active_formula_cells(sheet)],['A1'])
+        self.assertEqual(sheet.find(f'.//{{{calc.NS}}}c[@r="B1"]/{{{calc.NS}}}v').text,'18')
+
 
 if __name__=='__main__':unittest.main()

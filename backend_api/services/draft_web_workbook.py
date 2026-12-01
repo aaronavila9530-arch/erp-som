@@ -215,14 +215,25 @@ def formula_values(raw):
     values={}
     with package(raw) as z:
         for sheet,part in sheet_parts(z).items():
-            for cell in ET.fromstring(z.read(part)).iter(f'{{{NS}}}c'):
+            for cell in active_formula_cells(ET.fromstring(z.read(part))):
                 formula=cell.find(f'{{{NS}}}f')
-                if formula is None:continue
                 node=cell.find(f'{{{NS}}}v');value=node.text if node is not None else None
                 if value is not None and cell.get('t') not in ('str','e','s'):
                     value=float(value)
                 values[(sheet,cell.get('r'))]=(formula.text,value)
     return values
+
+
+def active_formula_cells(sheet):
+    """Excel ignores covered cells in a merge; retain their dormant XML verbatim."""
+    from openpyxl.utils.cell import range_boundaries,coordinate_to_tuple
+    regions=[range_boundaries(m.get('ref')) for m in sheet.iter(f'{{{NS}}}mergeCell')]
+    for cell in sheet.iter(f'{{{NS}}}c'):
+        if cell.find(f'{{{NS}}}f') is None:continue
+        row,col=coordinate_to_tuple(cell.get('r'))
+        if any(left<=col<=right and top<=row<=bottom and (col!=left or row!=top)
+               for left,top,right,bottom in regions):continue
+        yield cell
 
 
 def inspect(raw):
@@ -325,10 +336,9 @@ def recalculate(raw):
         with package(raw) as z:
             for part in sheet_parts(z).values():
                 sheet=ET.fromstring(z.read(part))
-                for cell in sheet.iter(f'{{{NS}}}c'):
-                    if cell.find(f'{{{NS}}}f') is not None:
-                        value=cell.find(f'{{{NS}}}v')
-                        if value is not None:cell.remove(value)
+                for cell in active_formula_cells(sheet):
+                    value=cell.find(f'{{{NS}}}v')
+                    if value is not None:cell.remove(value)
                 dirty[part]=ET.tostring(sheet,encoding='utf-8',xml_declaration=True)
             workbook=ET.fromstring(z.read('xl/workbook.xml'))
             props=workbook.find(f'{{{NS}}}calcPr')
@@ -337,7 +347,8 @@ def recalculate(raw):
             dirty['xl/workbook.xml']=ET.tostring(workbook,encoding='utf-8',xml_declaration=True)
         source.write_bytes(rewrite(raw,dirty))
         dest=folder/'calculated';dest.mkdir()
-        subprocess.run([binary,'-env:UserInstallation='+(folder/'profile').as_uri(),'--headless','--convert-to','xlsx','--outdir',str(dest),str(source)],
+        profile=office_profile(folder/'profile','es-CR')
+        subprocess.run([binary,'-env:UserInstallation='+profile,'--headless','--convert-to','xlsx','--outdir',str(dest),str(source)],
                        check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         calculated=(dest/'input.xlsx').read_bytes()
@@ -346,8 +357,7 @@ def recalculate(raw):
     with package(raw) as z:
         for name,part in sheet_parts(z).items():
             root=ET.fromstring(z.read(part))
-            for cell in root.iter(f'{{{NS}}}c'):
-                if cell.find(f'{{{NS}}}f') is None:continue
+            for cell in active_formula_cells(root):
                 cached=values[name][cell.attrib['r']]
                 if cached.data_type=='e':raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {cached.value}')
                 for tag in ('v','is'):
@@ -364,13 +374,13 @@ def recalculate(raw):
     return rewrite(raw,changed)
 
 
-def office_profile(folder):
-    """Stable English numeric rendering, independent of the server locale."""
+def office_profile(folder,locale='en-US'):
+    """Deterministic calculation or rendering locale across server platforms."""
     user=folder/'user';user.mkdir(parents=True,exist_ok=True)
     registry=ET.Element('{http://openoffice.org/2001/registry}items',nsmap={'oor':'http://openoffice.org/2001/registry'})
     item=ET.SubElement(registry,'item',{'{http://openoffice.org/2001/registry}path':'/org.openoffice.Setup/L10N'})
     for name in ('ooLocale','ooSetupSystemLocale'):
         prop=ET.SubElement(item,'prop',{'{http://openoffice.org/2001/registry}name':name,'{http://openoffice.org/2001/registry}op':'fuse'})
-        ET.SubElement(prop,'value').text='en-US'
+        ET.SubElement(prop,'value').text=locale
     (user/'registrymodifications.xcu').write_bytes(ET.tostring(registry,encoding='UTF-8',xml_declaration=True))
     return folder.as_uri()
