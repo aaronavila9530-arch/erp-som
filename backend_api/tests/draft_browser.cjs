@@ -1,0 +1,43 @@
+const {chromium}=require('C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1130-87-0_26.1130.87.0_x64__3k8sg7r9htsxt/dependencies/node/node_modules/playwright');
+const fs=require('fs'),path=require('path'),assert=require('assert');
+const root=path.resolve(__dirname,'../..'),out=path.join(root,'tmp/draft-web-audit');
+const view=JSON.parse(fs.readFileSync(path.join(out,'view.json'),'utf8'));
+(async()=>{
+ const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+ try{
+  const page=await browser.newPage(),errors=[],writes=[];let conflict=false,company='MCI-CR';
+  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  const item=()=>({id:1,report_number:'2266-2511-2026',vessel:'MV AMIS TREASURE',client:'EL SURCO',revision:1,status:'Draft',workbook_view:structuredClone(view),results:view.results,narrative:{word_imo:'9865362'}});
+  await page.route('http://draft.test/**',route=>{
+   const req=route.request(),p=new URL(req.url()).pathname,send=json=>route.fulfill({json});
+   if(p==='/')return route.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><style>body{margin:12px;font:14px Arial}${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.css'),'utf8')}</style><main></main><script>${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.js'),'utf8')}</script>`});
+   if(p.endsWith('/bootstrap'))return send({ready:true,permissions:{view:true,edit:true,create:true,approve:true},narrative_fields:{word_imo:'IMO'}});
+   if(req.method()==='PATCH'){
+    writes.push(req.postDataJSON());if(conflict)return route.fulfill({status:409,json:{detail:'Conflicto de version. Cambios no aplicados.'}});
+    const r=item();r.revision=2;for(const edit of req.postDataJSON().edits){const cell=r.workbook_view.sections.find(g=>g.name===edit.sheet).cells.find(c=>c.address===edit.address);cell.value=edit.value;}return send(r);
+   }
+   if(p.endsWith('/1'))return send(item());
+   return send({data:[item()]});
+  });
+  for(company of ['MSL-CR','MCI-CR']){
+   await page.goto('http://draft.test/');
+   await page.evaluate(company=>SOMDraft.mount(document.querySelector('main'),{company,headers:()=>({'X-Company-Code':company})}),company);
+   await page.locator('[data-open]').click();await page.locator('#draft-form').waitFor();
+   assert.equal(await page.locator('[data-address=AG34]').count(),0);
+   assert.equal(await page.locator('[data-address=X1]').count(),0);
+   await page.getByRole('button',{name:'Draft',exact:true}).click();
+   await page.locator('[data-sheet=Draft][data-address=A8]').fill('11.62');
+   await page.locator('#draft-save').click();await page.getByText(/Rev. 2/).waitFor();
+   assert.equal(writes.at(-1).edits[0].value,'11.62');
+   conflict=true;await page.getByRole('button',{name:'Draft',exact:true}).click();
+   await page.locator('[data-sheet=Draft][data-address=A8]').fill('11.63');await page.locator('#draft-save').click();
+   await page.getByText('Conflicto de version. Cambios no aplicados.',{exact:true}).waitFor();
+   assert.equal(await page.locator('[data-sheet=Draft][data-address=A8]').inputValue(),'11.63');conflict=false;
+   for(const width of [1440,800,390]){
+    await page.setViewportSize({width,height:1000});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:path.join(out,`draft-${company}-${width}.png`),fullPage:true});
+   }
+  }
+  assert.deepEqual(errors,[]);console.log('PASS Draft: MSL/MCI, protected formulas/identity, edit/save, conflict retention, desktop/tablet/mobile.');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

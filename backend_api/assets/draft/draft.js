@@ -1,0 +1,81 @@
+(() => {
+  'use strict';
+  let active;
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const amount=v=>typeof v==='number'?v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+  function canLeave(){return !active||(!active.busy&&(!active.dirty||confirm('Hay cambios sin guardar. Desea salir?')));}
+  function destroy(){if(active){active.controller.abort();window.removeEventListener('beforeunload',active.unload);}active=null;}
+  async function mount(root,options){
+    destroy();
+    const s=active={root,options,controller:new AbortController(),dirty:false,busy:false,record:null};
+    const alive=()=>active===s;
+    const $=q=>root.querySelector(q);
+    s.unload=e=>{if(s.dirty||s.busy){e.preventDefault();e.returnValue='';}};
+    window.addEventListener('beforeunload',s.unload);
+    root.classList.add('som-draft');
+    const error=m=>{if(alive()&&$('#draft-error'))$('#draft-error').textContent=m;};
+    async function api(path='',method='GET',body){
+      const multipart=body instanceof FormData;
+      const headers={...options.headers()};
+      if(multipart)delete headers['Content-Type'];else headers['Content-Type']='application/json';
+      const response=await fetch('/informes/draft'+path,{method,headers,signal:s.controller.signal,body:body===undefined?undefined:multipart?body:JSON.stringify(body)});
+      if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(typeof data.detail==='string'?data.detail:`No se pudo completar la operacion (${response.status}).`);}
+      return response;
+    }
+    async function json(...args){return (await api(...args)).json();}
+    async function run(fn){
+      if(s.busy)return;s.busy=true;error('');root.setAttribute('aria-busy','true');
+      const controls=[...root.querySelectorAll('button,input,select,textarea')].map(e=>[e,e.disabled]);controls.forEach(([e])=>e.disabled=true);
+      try{await fn();}catch(e){if(e.name!=='AbortError')error(e.message);}
+      finally{s.busy=false;root.removeAttribute('aria-busy');controls.forEach(([e,d])=>{if(e.isConnected)e.disabled=d;});}
+    }
+    function shell(body){
+      if(!alive())return;
+      root.innerHTML=`<header class="draft-head"><h2>Draft Survey</h2><span>${esc(options.company)}</span></header><div id="draft-error" role="alert"></div>${body}`;
+    }
+    async function list(q=''){
+      const data=await json('?q='+encodeURIComponent(q));if(!alive())return;s.record=null;s.dirty=false;
+      shell(`<form class="draft-tools" id="draft-search"><input name="q" value="${esc(q)}" aria-label="Buscar informe" placeholder="Informe, buque o cliente"><button>Buscar</button>${s.boot.permissions.create?'<button type="button" id="draft-import">Importar Excel</button>':''}</form><div class="draft-scroll"><table><thead><tr><th>Informe</th><th>Buque</th><th>Cliente</th><th>Estado</th><th>Draft (MT)</th><th></th></tr></thead><tbody>${data.data.map(r=>`<tr><td>${esc(r.report_number)}</td><td>${esc(r.vessel)}</td><td>${esc(r.client)}</td><td>${esc(r.status)}</td><td class="numeric">${amount(r.results.survey_figure)}</td><td><button type="button" data-open="${r.id}">Abrir</button></td></tr>`).join('')||'<tr><td colspan="6">No hay informes web para esta consulta.</td></tr>'}</tbody></table></div>`);
+      $('#draft-search').onsubmit=e=>{e.preventDefault();run(()=>list(new FormData(e.target).get('q')));};
+      if($('#draft-import'))$('#draft-import').onclick=()=>run(()=>pick());
+      root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open))));
+    }
+    async function pick(q=''){
+      const data=await json('/services?q='+encodeURIComponent(q));if(!alive())return;
+      shell(`<form id="draft-service-search" class="draft-tools"><input name="q" value="${esc(q)}" placeholder="Buque, cliente o informe" aria-label="Buscar servicio"><button>Buscar servicio</button><button type="button" id="draft-back">Volver</button></form><form id="draft-upload" class="draft-import"><label>Servicio<select name="service_id" required><option value="">Seleccionar</option>${data.data.map(r=>`<option value="${r.consec}">${esc(r.num_informe)} · ${esc(r.buque_contenedor)} · ${esc(r.cliente)}</option>`).join('')}</select></label><label>Draft Survey Excel<input type="file" name="file" accept=".xlsx" required></label><button>Importar y verificar formulas</button></form>`);
+      $('#draft-back').onclick=()=>run(()=>list());
+      $('#draft-service-search').onsubmit=e=>{e.preventDefault();run(()=>pick(new FormData(e.target).get('q')));};
+      $('#draft-upload').onsubmit=e=>{e.preventDefault();const body=new FormData(e.target);run(async()=>editor(await json('/import','POST',body)));};
+    }
+    function editor(record){
+      if(!alive())return;s.record=record;s.dirty=false;
+      const editable=s.boot.permissions.edit&&record.status!=='Approved';
+      const sections=record.workbook_view.sections;
+      shell(`<div class="draft-tools"><button id="draft-back">Volver</button><strong>${esc(record.report_number)} · ${esc(record.vessel)}</strong><span>${esc(record.status)} · Rev. ${record.revision}</span></div><div class="draft-results">${[['initial_net','Initial net'],['final_net','Final net'],['survey_figure','Draft figure'],['bl_figure','B/L figure'],['difference','Difference']].map(([k,l])=>`<div><span>${l} (MT)</span><strong title="${esc(record.results[k])}">${amount(record.results[k])}</strong></div>`).join('')}</div><div class="draft-tools">${editable?'<button id="draft-save">Guardar y recalcular</button><button id="draft-submit">Enviar a revision</button>':''}${s.boot.permissions.approve?'<button id="draft-approve">Aprobar</button><button id="draft-reject">Rechazar</button>':''}<select id="draft-format" aria-label="Exportable"><option value="complete">Presentacion + informe + certificados PDF</option><option value="word">Informe Word</option><option value="excel">Excel completo</option><option value="pdf">Informe PDF</option><option value="presentation">Presentacion PDF</option><option value="source">Excel original</option></select><button id="draft-download">Descargar</button><span id="draft-state" role="status"></span></div><nav class="draft-tabs" aria-label="Hojas del informe">${sections.map((g,i)=>`<button data-tab="${i}" aria-pressed="${i===0}">${esc(g.name)}</button>`).join('')}<button data-tab="narrative" aria-pressed="false">Report</button></nav><form id="draft-form">${sections.map((g,i)=>`<section data-panel="${i}" ${i?'hidden':''}><h3>${esc(g.name)}</h3><div class="draft-fields">${g.cells.map(c=>`<label><span>${esc(c.label)} <small>${esc(c.address)}</small></span><input data-sheet="${esc(g.name)}" data-address="${esc(c.address)}" data-kind="${c.kind}" type="${['date','time'].includes(c.kind)?c.kind:'text'}" ${c.kind==='number'?'inputmode="decimal"':''} ${c.kind==='time'?'step="1"':''} value="${esc(c.value)}" ${editable?'':'disabled'}></label>`).join('')}</div></section>`).join('')}<section data-panel="narrative" hidden><h3>Report</h3><div class="draft-fields">${Object.entries(s.boot.narrative_fields).map(([k,l])=>`<label>${esc(l)}<input data-narrative="${esc(k)}" value="${esc(record.narrative[k])}" ${editable?'':'disabled'}></label>`).join('')}</div></section></form>`);
+      const deductionIndex=sections.findIndex(g=>g.name==='Deductions');
+      if(deductionIndex>=0&&record.workbook_view.deductions){
+        const panel=root.querySelector(`[data-panel="${deductionIndex}"]`),existing=new Map([...panel.querySelectorAll('[data-address]')].map(e=>[e.dataset.address,e]));
+        const used=new Set();
+        const html=record.workbook_view.deductions.map((table,i)=>`<details class="draft-tanks" ${i===0?'open':''}><summary>${esc(table.title)}</summary><div class="draft-scroll"><table><thead><tr>${['Tank','Height (m)','Sounding (m)','Volume (m3)','Density','Weight (MT)'].map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${table.rows.map(row=>`<tr>${row.map((c,j)=>{used.add(c.address);const input=existing.get(c.address);return `<td>${input?input.outerHTML.replace('data-kind=',`aria-label="${esc(table.title+' '+c.address)}" data-kind=`):`<output title="${esc(c.address)}">${esc(j===0&&c.value===0?'':typeof c.value==='number'?c.value.toLocaleString('en-US',{maximumFractionDigits:j===5?5:6}):c.value)}</output>`}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div></details>`).join('');
+        const advanced=[...existing].filter(([address])=>!used.has(address)).map(([,input])=>input.closest('label').outerHTML).join('');
+        panel.innerHTML='<h3>Deductions</h3>'+html+(advanced?'<details class="draft-tanks"><summary>Additional calculation inputs</summary><div class="draft-fields">'+advanced+'</div></details>':'');
+      }
+      root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{root.querySelectorAll('[data-tab]').forEach(n=>n.setAttribute('aria-pressed',String(n===b)));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab);});
+      $('#draft-form').onsubmit=e=>e.preventDefault();
+      $('#draft-form').oninput=()=>{s.dirty=true;$('#draft-state').textContent='Cambios sin guardar; resultados anteriores.';};
+      $('#draft-back').onclick=()=>{if(canLeave())run(()=>list());};
+      function changes(){
+        const original=new Map(sections.flatMap(g=>g.cells.map(c=>[g.name+'!'+c.address,c.value])));
+        const edits=[...root.querySelectorAll('[data-address]')].filter(e=>String(original.get(e.dataset.sheet+'!'+e.dataset.address)??'')!==e.value).map(e=>({sheet:e.dataset.sheet,address:e.dataset.address,value:e.value}));
+        const narrative=Object.fromEntries([...root.querySelectorAll('[data-narrative]')].map(e=>[e.dataset.narrative,e.value]));
+        return {revision:record.revision,edits,narrative};
+      }
+      if(editable){$('#draft-save').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',changes())));$('#draft-submit').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',{...changes(),submit:true})));}
+      for(const [id,status] of [['draft-approve','Approved'],['draft-reject','Rejected']])if($('#'+id))$('#'+id).onclick=()=>{if(s.dirty){error('Guarde los cambios antes de cambiar el estado.');return;}run(async()=>editor(await json('/'+record.id+'/status','POST',{revision:record.revision,status})));};
+      $('#draft-download').onclick=()=>{if(s.dirty){error('Guarde y recalcule antes de exportar.');return;}const format=$('#draft-format').value;run(async()=>{const response=await api('/'+record.id+'/export/'+format);const blob=await response.blob();if(!alive())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Survey.'+(format==='word'?'docx':['source','excel'].includes(format)?'xlsx':'pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});};
+    }
+    shell('<p role="status">Cargando Draft Survey...</p>');
+    await run(async()=>{s.boot=await json('/bootstrap');if(!s.boot.ready)throw new Error('Draft Survey esta pendiente de habilitacion.');await list();});
+  }
+  window.SOMDraft={mount,destroy,canLeave};
+})();

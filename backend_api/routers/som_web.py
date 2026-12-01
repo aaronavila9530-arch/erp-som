@@ -1474,6 +1474,8 @@ def som_web_home() -> HTMLResponse:
   <script src="/informes/logra/assets/logra.js?v=20261019-1"></script>
   <link rel="stylesheet" href="/informes/certificates/assets/certificates.css?v=20261123-bunker-audit-1">
   <script src="/informes/certificates/assets/certificates.js?v=20261123-bunker-audit-1"></script>
+  <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261130-1">
+  <script src="/informes/draft/assets/draft.js?v=20261130-1"></script>
   <script src="/informes/mci-surveys/editor.js?v=20261116-mci-language-1"></script>
   <link rel="stylesheet" href="/comercial/web/assets/comercial.css?v={asset_version}">
   <script src="/comercial/web/assets/comercial.js?v={asset_version}"></script>
@@ -2388,11 +2390,13 @@ def som_web_home() -> HTMLResponse:
       if (currentModule === "informes" && window.SOMContainers && !SOMContainers.canLeave()) return;
       if (currentModule === "informes" && window.SOMLogra && !SOMLogra.canLeave()) return;
       if (currentModule === "informes" && window.SOMCertificates && !SOMCertificates.canLeave()) return;
+      if (currentModule === "informes" && window.SOMDraft && !SOMDraft.canLeave()) return;
       if (currentModule === "informes" && window.SOMMCISurveys && !SOMMCISurveys.canLeave()) return;
       if (currentModule === "informes" && window.SOMTally) SOMTally.destroy();
       if (currentModule === "informes" && window.SOMContainers) SOMContainers.destroy();
       if (currentModule === "informes" && window.SOMLogra) SOMLogra.destroy();
       if (currentModule === "informes" && window.SOMCertificates) SOMCertificates.destroy();
+      if (currentModule === "informes" && window.SOMDraft) SOMDraft.destroy();
       if (currentModule === "informes" && window.SOMMCISurveys) SOMMCISurveys.destroy();
       if (currentModule === "portia") SOMPortia.destroy();
       currentModule = code;
@@ -2447,11 +2451,12 @@ def som_web_home() -> HTMLResponse:
       SOMContainers.destroy();
       SOMLogra.destroy();
       SOMCertificates.destroy();
+      window.SOMDraft?.destroy();
       window.SOMMCISurveys?.destroy();
       $("content").innerHTML = '<header class="som-report-tabs"><strong>Informes</strong><select id="reportCategory" aria-label="Seccion de informes"><option value="tally">Tally</option><option value="logra">LOGRA</option><option value="containers">Containers</option><option value="certificates">Certificados</option><option value="vessels">Buques</option></select><div id="reportAdministration"></div></header><div id="reportSubtypes"></div><div id="somReportWorkspace"></div>';
       $("reportCategory").value=informesView;
       $("reportCategory").onchange=e=>{
-        if(!SOMTally.canLeave() || !SOMContainers.canLeave() || !SOMLogra.canLeave() || !SOMCertificates.canLeave() || (window.SOMMCISurveys && !SOMMCISurveys.canLeave())){e.target.value=informesView;return;}
+        if(!SOMTally.canLeave() || !SOMContainers.canLeave() || !SOMLogra.canLeave() || !SOMCertificates.canLeave() || (window.SOMDraft&&!SOMDraft.canLeave()) || (window.SOMMCISurveys && !SOMMCISurveys.canLeave())){e.target.value=informesView;return;}
         informesView=e.target.value;renderInformesTally();
       };
       const fixedHeaders = headers();
@@ -2463,14 +2468,17 @@ def som_web_home() -> HTMLResponse:
         $("reportAdministration").appendChild(permissions);
       }
       if (informesView === "vessels") {
-        $("reportSubtypes").innerHTML='<nav class="som-report-tabs" aria-label="Informes de buques"><label for="vesselReportType">Tipo de informe</label><select id="vesselReportType"><option value="grain">Grain Sampling / Muestreos de Granos</option><option disabled>Draft Survey (no disponible en web)</option><option value="bunker">Bunker Survey / On Hire / Off Hire / SPOT</option></select></nav>';
+        $("reportSubtypes").innerHTML='<nav class="som-report-tabs" aria-label="Informes de buques"><label for="vesselReportType">Tipo de informe</label><select id="vesselReportType"><option value="grain">Grain Sampling / Muestreos de Granos</option><option value="draft">Draft Survey</option><option value="bunker">Bunker Survey / On Hire / Off Hire / SPOT</option></select></nav>';
         for(const [value,label] of [['condition','Vessel Condition Survey'],['cargo_condition','Cargo Condition Survey'],['logistics','Logistics Supervision'],['port_captancy','Port Captancy'],['crane','Crane Inspections'],...(selectedCompany()==='MCI-CR'?[['vessel','Vessel Survey']]:[])])$('vesselReportType').add(new Option(label,value));
         if(vesselReportKind==='vessel'&&selectedCompany()!=='MCI-CR')vesselReportKind='grain';
         $('vesselReportType').value=vesselReportKind;
         $('vesselReportType').onchange=e=>{
-          if(!SOMCertificates.canLeave() || (window.SOMMCISurveys&&!SOMMCISurveys.canLeave())){e.target.value=vesselReportKind;return;}
+          if(!SOMCertificates.canLeave() || (window.SOMDraft&&!SOMDraft.canLeave()) || (window.SOMMCISurveys&&!SOMMCISurveys.canLeave())){e.target.value=vesselReportKind;return;}
           vesselReportKind=e.target.value;renderInformesTally();
         };
+        if(vesselReportKind==='draft') {
+          SOMDraft.mount($('somReportWorkspace'),{company:selectedCompany(),headers:()=>({...fixedHeaders})});return;
+        }
         if(selectedCompany()==='MCI-CR' && !['grain','bunker'].includes(vesselReportKind)) {
           SOMMCISurveys.mount($('somReportWorkspace'),{kind:vesselReportKind==='cargo_condition'?'cargo':vesselReportKind,headers:()=>({...fixedHeaders})});return;
         }
@@ -10603,7 +10611,7 @@ def som_web_home() -> HTMLResponse:
     $("bioBtn").onclick = unlockWithPasskey;
     $("backLogin").onclick = showLogin;
     $("setupPasskey").onclick = registerDevicePasskey;
-    $("logout").onclick = () => { if (currentModule === "informes" && window.SOMMCISurveys) { if (!SOMMCISurveys.canLeave()) return; SOMMCISurveys.destroy(); } if (currentModule === "informes" && window.SOMCertificates) { if (!SOMCertificates.canLeave()) return; SOMCertificates.destroy(); } if (currentModule === "informes" && window.SOMLogra) { if (!SOMLogra.canLeave()) return; SOMLogra.destroy(); } if (currentModule === "admin_users") { if (!SOMAdmin.canLeave()) return; SOMAdmin.destroy(); } if (notificationPollTimer) clearInterval(notificationPollTimer); localStorage.removeItem(SESSION_KEY); session=null; showLogin(); };
+    $("logout").onclick = () => { if (currentModule === "informes" && window.SOMDraft) { if (!SOMDraft.canLeave()) return; SOMDraft.destroy(); } if (currentModule === "informes" && window.SOMMCISurveys) { if (!SOMMCISurveys.canLeave()) return; SOMMCISurveys.destroy(); } if (currentModule === "informes" && window.SOMCertificates) { if (!SOMCertificates.canLeave()) return; SOMCertificates.destroy(); } if (currentModule === "informes" && window.SOMLogra) { if (!SOMLogra.canLeave()) return; SOMLogra.destroy(); } if (currentModule === "admin_users") { if (!SOMAdmin.canLeave()) return; SOMAdmin.destroy(); } if (notificationPollTimer) clearInterval(notificationPollTimer); localStorage.removeItem(SESSION_KEY); session=null; showLogin(); };
     $("notifyEnable").onclick = enableNotifications;
     $("notifyBell").onclick = async (event) => { event.stopPropagation(); $("notifyPanel").classList.toggle("hidden"); await loadNotifications(false); };
     if ($("refresh")) $("refresh").onclick = () => {
@@ -10625,7 +10633,7 @@ def som_web_home() -> HTMLResponse:
       }
       if ($("svcModal")?.dataset.homePending) closeModal();
       homePending = null;
-      if (currentModule === "informes" && (!SOMTally.canLeave() || !SOMContainers.canLeave() || !SOMLogra.canLeave() || !SOMCertificates.canLeave() || (window.SOMMCISurveys && !SOMMCISurveys.canLeave()))) {
+      if (currentModule === "informes" && (!SOMTally.canLeave() || !SOMContainers.canLeave() || !SOMLogra.canLeave() || !SOMCertificates.canLeave() || (window.SOMDraft&&!SOMDraft.canLeave()) || (window.SOMMCISurveys && !SOMMCISurveys.canLeave()))) {
         $("company").value = session.company; $("companyTop").value = session.company; return;
       }
       if ($("company")) $("company").value = value;

@@ -1,0 +1,376 @@
+"""Draft workbook boundary. Preserve the supplied package and its formula graph.
+
+Only validated input cells are patched. LibreOffice evaluates a disposable copy;
+its caches are copied back without replacing the source styles or drawings.
+"""
+from datetime import date, datetime, time
+from decimal import Decimal, InvalidOperation
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
+import math
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import tempfile
+from lxml import etree as ET
+
+from openpyxl import load_workbook
+from openpyxl.utils.datetime import to_excel
+from services.draft_survey_excel_service import DraftSurveyExcelGenerator
+
+NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+TEMPLATE = Path(__file__).resolve().parents[1] / 'templates/draft_survey_template.xlsx'
+MAX_BYTES = 8 * 1024 * 1024
+PRINT_SHEETS = ('Draft', 'E', 'D1', 'D2')
+READINGS = ('A8','E8','A9','E9','A10','E10','Z8','AD8','Z9','AD9','Z10','AD10')
+RESULTS = {'initial_net':'M32','final_net':'AG33','initial_figure':'M34',
+           'survey_figure':'AG34','bl_figure':'AG35','difference':'AG36'}
+
+
+def validate_source(raw):
+    package(raw).close()
+    book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
+    baseline=load_workbook(TEMPLATE,data_only=False,keep_links=False)
+    exceptions={('Draft','G18'):'=Deductions!P42',('Deductions','P25'):'=+M25*J25',
+                ('Deductions','P26'):'=+M26*J26'}
+    def normal(value):return str(value or '').upper().replace('=+','=').replace('$','').replace(' ','')
+    if not {'Draft','General','Deductions','E'}.issubset(book.sheetnames):
+        raise ValueError('Faltan hojas del formato oficial.')
+    if normal(book['Draft']['G18'].value)!=normal('=Deductions!P42'):
+        raise ValueError('El lastre inicial debe estar vinculado al total de Deductions!P42.')
+    for sheet in book:
+        if sheet.title not in baseline:raise ValueError('Hoja no reconocida: '+sheet.title)
+        for row in sheet:
+            for cell in row:
+                if cell.data_type!='f':continue
+                original=baseline[sheet.title][cell.coordinate].value
+                allowed=exceptions.get((sheet.title,cell.coordinate))
+                if normal(cell.value) not in {normal(original),normal(allowed)}:
+                    raise ValueError(f'Formula diferente del formato auditado: {sheet.title}!{cell.coordinate}')
+    # Core calculated outputs must never be replaced with hardcoded totals.
+    for row in baseline['Draft']:
+        for cell in row:
+            if cell.data_type=='f' and cell.column<=49 and cell.coordinate not in ('AU8','AU9','AU10','AL13','AG29','AN29','AN32','AN35'):
+                if book['Draft'][cell.coordinate].data_type!='f':
+                    raise ValueError('Formula obligatoria ausente: Draft!'+cell.coordinate)
+    book.close();baseline.close()
+
+
+def package(raw, allow_unused_links=False):
+    if not raw or len(raw) > MAX_BYTES:
+        raise ValueError('El Excel excede el limite de 8 MB o esta vacio.')
+    try:
+        z = ZipFile(BytesIO(raw))
+        infos = z.infolist()
+        if len(infos) > 3000 or sum(i.file_size for i in infos) > 60 * 1024 * 1024:
+            raise ValueError('El archivo expandido excede el limite permitido.')
+        if len({i.filename for i in infos}) != len(infos):
+            raise ValueError('El Excel contiene partes duplicadas.')
+        for info in infos:
+            name = info.filename.lower()
+            if ('vbaproject' in name or ('externallinks/' in name and not allow_unused_links) or 'connections.xml' in name
+                    or name.startswith('/') or '..' in name.split('/')):
+                raise ValueError('No se permiten macros, conexiones ni vinculos externos.')
+            if name.endswith('.rels'):
+                for rel in ET.fromstring(z.read(info)):
+                    if rel.get('TargetMode')!='External':continue
+                    if allow_unused_links and 'externallinks/' in name:continue
+                    if not rel.get('Type','').endswith('/hyperlink') or not rel.get('Target','').lower().startswith(('https://','http://','mailto:')):
+                        raise ValueError('No se permiten recursos externos activos.')
+            if name.endswith('.xml') and b'<!DOCTYPE' in z.read(info).upper():
+                raise ValueError('El archivo contiene declaraciones XML no permitidas.')
+            if name.startswith('xl/worksheets/') and name.endswith('.xml'):
+                tree=ET.fromstring(z.read(info))
+                for cell in tree.iter(f'{{{NS}}}c'):
+                    address=cell.get('r','')
+                    match=re.fullmatch(r'([A-Z]{1,3})([1-9][0-9]*)',address)
+                    from openpyxl.utils.cell import column_index_from_string
+                    if not match or int(match.group(2))>200 or column_index_from_string(match.group(1))>1000:
+                        raise ValueError('El rango del archivo excede el formato admitido.')
+        return z
+    except BadZipFile as exc:
+        raise ValueError('Seleccione un archivo XLSX valido.') from exc
+
+
+def prepare_source(raw):
+    """Remove obsolete external references only if no live formula uses them."""
+    with package(raw,True) as z:
+        root=ET.fromstring(z.read('xl/workbook.xml'))
+        names=root.find(f'{{{NS}}}definedNames')
+        stale=[n for n in (names if names is not None else []) if '[' in (n.text or '') or '#REF!' in (n.text or '')]
+        formulas=[]
+        for part in sheet_parts(z).values():
+            formulas.extend(n.text or '' for n in ET.fromstring(z.read(part)).iter(f'{{{NS}}}f'))
+        if any('[' in formula for formula in formulas):raise ValueError('Hay formulas con dependencias externas.')
+        for name in stale:
+            token=name.attrib['name']
+            if any(re.search(r'(?<![\w.])'+re.escape(token)+r'(?![\w.])',f,re.I) for f in formulas):
+                raise ValueError('La formula depende de un nombre externo o roto: '+token)
+            names.remove(name)
+        external=root.find(f'{{{NS}}}externalReferences')
+        if external is not None:root.remove(external)
+        changes={'xl/workbook.xml':ET.tostring(root,encoding='utf-8',xml_declaration=True)}
+        for part in ('xl/_rels/workbook.xml.rels','[Content_Types].xml'):
+            tree=ET.fromstring(z.read(part))
+            for child in list(tree):
+                if 'externallink' in str(child.attrib).lower():tree.remove(child)
+            changes[part]=ET.tostring(tree,encoding='utf-8',xml_declaration=True)
+        output=BytesIO()
+        with ZipFile(output,'w',ZIP_DEFLATED) as dest:
+            for item in z.infolist():
+                if 'externallinks/' not in item.filename.lower():
+                    dest.writestr(item,changes.get(item.filename,z.read(item.filename)))
+    cleaned=output.getvalue()
+    validate_source(cleaned)
+    return cleaned
+
+
+def sheet_parts(z):
+    rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+    paths = {r.attrib['Id']:posixpath.normpath(posixpath.join('xl',r.attrib['Target']))
+             if not r.attrib['Target'].startswith('/') else r.attrib['Target'].lstrip('/') for r in rels}
+    root = ET.fromstring(z.read('xl/workbook.xml'))
+    return {s.attrib['name']:paths[s.attrib[f'{{{REL}}}id']] for s in root.find(f'{{{NS}}}sheets')}
+
+
+def rewrite(raw, changed):
+    output = BytesIO()
+    with package(raw) as source, ZipFile(output, 'w', ZIP_DEFLATED) as dest:
+        for item in source.infolist():
+            dest.writestr(item, changed.get(item.filename, source.read(item.filename)))
+    return output.getvalue()
+
+
+def anchor(sheet, address):
+    from openpyxl.utils.cell import coordinate_to_tuple
+    row,column=coordinate_to_tuple(address)
+    for region in sheet.merged_cells.ranges:
+        if region.min_row<=row<=region.max_row and region.min_col<=column<=region.max_col:
+            return sheet.cell(region.min_row,region.min_col).coordinate
+    return address
+
+
+def input_schema(book):
+    result = {}
+    for name, config in DraftSurveyExcelGenerator.EXCEL_MAPPING.items():
+        if name not in book: continue
+        sheet = book[name]
+        for key, address in config['fields'].items():
+            address = anchor(sheet,address)
+            if sheet[address].data_type == 'f': continue
+            result.setdefault((name,address),key.replace('_',' ').capitalize())
+    for phase, cols in [('Initial',('A','D','G','J','M')),('Final',('T','W','Z','AC','AF'))]:
+        for r in list(range(11,41)) + list(range(47,53)):
+            for col,label in zip(cols,('Tank','Height','Sounding','Volume','Density')):
+                address=anchor(book['Deductions'],f'{col}{r}')
+                if book['Deductions'][address].data_type!='f':
+                    result[('Deductions',address)]=f'{phase} {"ballast" if r<41 else "fresh water"} {r-10 if r<41 else r-46} {label}'
+    for sheet in book:
+        # Numeric ship-specific constants in the UNECE supporting forms.
+        for row in sheet.iter_rows():
+            for c in row:
+                if isinstance(c.value,(float,int)) and not isinstance(c.value,bool):
+                    result.setdefault((sheet.title,c.coordinate),f'{sheet.title} {c.coordinate}')
+    for address in ('S19','AU9','A37'):
+        if book['Draft'][address].data_type!='f':result[('Draft',address)]={'S19':'Decimal correction (Y/N)','AU9':'Final mid marks','A37':'Remarks'}[address]
+    for address in ('X1','X3'):
+        result.pop(('General',address),None)
+    if book['D2']['AJ10'].data_type!='f':result[('D2','AJ10')]='Final sounding trim (m)'
+    return result
+
+
+def numeric_input(book,sheet,address):
+    if sheet=='Draft':
+        text_keys={'cargo','port_from','port_to','init_date','final_date','init_time_from','init_time_to','final_time_from','final_time_to'}
+        for key,target in DraftSurveyExcelGenerator.EXCEL_MAPPING['Draft']['fields'].items():
+            if anchor(book[sheet],target)==address:return key not in text_keys
+    if sheet=='General':
+        numeric_keys={'length_overall','length_between_pp','extreme_breadth','moulded_breadth','depth_overall_incl_keel_plate',
+                      'moulded_depth','summer_draught','summer_freeboard','constant_declared','constant_calculated',
+                      'light_displacement','light_shipweight_plan','summer_displacement','summer_deadweight','net_register_tons','gross_register_tons'}
+        for key,target in DraftSurveyExcelGenerator.EXCEL_MAPPING['General']['fields'].items():
+            if anchor(book[sheet],target)==address:return key in numeric_keys
+    if sheet=='Deductions' and re.fullmatch(r'(D|G|J|M|W|Z|AC|AF)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address):return True
+    if sheet in ('D1','D2') and address=='AJ10':return True
+    return isinstance(book[sheet][address].value,(int,float))
+
+
+def compare_formula_results(before,after,tolerance=1e-8):
+    """Compare every calculated cell, not just the headline cargo quantity."""
+    old,new=formula_values(before),formula_values(after)
+    differences=[]
+    for address,(formula,a) in old.items():
+        other,b=new.get(address,(None,None))
+        equal=abs(a-b)<=tolerance if type(a) in (int,float) and type(b) in (int,float) else a==b
+        if not equal or formula!=other:differences.append(f'{address[0]}!{address[1]}: {a} / {b}')
+    if new.keys()!=old.keys():differences.append('El conjunto de formulas cambio.')
+    return differences
+
+
+def formula_values(raw):
+    values={}
+    with package(raw) as z:
+        for sheet,part in sheet_parts(z).items():
+            for cell in ET.fromstring(z.read(part)).iter(f'{{{NS}}}c'):
+                formula=cell.find(f'{{{NS}}}f')
+                if formula is None:continue
+                node=cell.find(f'{{{NS}}}v');value=node.text if node is not None else None
+                if value is not None and cell.get('t') not in ('str','e','s'):
+                    value=float(value)
+                values[(sheet,cell.get('r'))]=(formula.text,value)
+    return values
+
+
+def inspect(raw):
+    package(raw).close()
+    book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
+    cached=formula_values(raw)
+    def cached_value(sheet,address):
+        return cached[(sheet,address)][1] if (sheet,address) in cached else book[sheet][address].value
+    if not {'Draft','General','Deductions','E'}.issubset(book.sheetnames):
+        raise ValueError('El archivo no corresponde al formato oficial de Draft Survey.')
+    schema=input_schema(book)
+    sections=[]
+    for name in ('General','Draft','Deductions',*tuple(s for s in book.sheetnames if s not in ('General','Draft','Deductions'))):
+        cells=[]
+        for (sheet,address),label in schema.items():
+            if sheet!=name:continue
+            cell=book[sheet][address]; value=cell.value
+            kind='date' if isinstance(value,(datetime,date)) else 'time' if isinstance(value,time) else 'number' if numeric_input(book,sheet,address) else 'text'
+            if isinstance(value,datetime):value=value.date().isoformat()
+            elif isinstance(value,(date,time)):value=value.isoformat()
+            cells.append(dict(address=address,label=label,value=value,kind=kind,format=cell.number_format))
+        if cells:sections.append(dict(name=name,cells=cells))
+    results={k:cached_value('Draft',v) for k,v in RESULTS.items()}
+    if any(type(value) not in (int,float) or not math.isfinite(value) for value in results.values()):
+        raise ValueError('El informe no tiene todos los resultados numericos calculados.')
+    result=dict(sections=sections,results=results,vessel=str(cached_value('General','X1') or ''),
+                report_number=str(cached_value('General','X3') or ''),formula_count=len(cached))
+    result['deductions']=[]
+    for phase,cols in [('Initial',('A','D','G','J','M','P')),('Final',('T','W','Z','AC','AF','AI'))]:
+        for label,rows in [('Ballast',range(11,41)),('Fresh water',range(47,53))]:
+            table={'title':phase+' '+label,'rows':[]}
+            for r in rows:
+                table['rows'].append([{'address':f'{col}{r}','value':cached_value('Deductions',f'{col}{r}'),
+                    'editable':('Deductions',f'{col}{r}') in schema} for col in cols])
+            result['deductions'].append(table)
+    book.close()
+    return result
+
+
+def patch_inputs(raw, edits):
+    book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
+    allowed=input_schema(book)
+    changes={}
+    with package(raw) as z:
+        parts=sheet_parts(z)
+        roots={}
+        seen=set()
+        for edit in edits:
+            sheet,address=edit.get('sheet'),edit.get('address')
+            if (sheet,address) in seen:raise ValueError('Celda duplicada en la solicitud.')
+            seen.add((sheet,address))
+            if (sheet,address) not in allowed:
+                raise ValueError(f'Celda no editable: {sheet}!{address}')
+            value=edit.get('value')
+            if isinstance(value,str) and (len(value)>4000 or value.startswith(('=','+','@'))):
+                raise ValueError('El dato debe ser un valor, no una formula.')
+            if isinstance(value,(dict,list,bool)) or isinstance(value,float) and not math.isfinite(value):
+                raise ValueError('Valor de celda invalido.')
+            old=book[sheet][address]
+            if old.is_date and value not in (None,''):
+                value=to_excel(datetime.fromisoformat(str(value)) if '-' in str(value) else time.fromisoformat(str(value)),book.epoch)
+            elif sheet=='Deductions' and re.fullmatch(r'(G|Z)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address) and str(value).upper() in ('EMPTY','GAUGE'):
+                value=str(value).upper()
+            elif numeric_input(book,sheet,address) and value not in (None,''):
+                try:value=float(Decimal(str(value)))
+                except (InvalidOperation,ValueError) as exc:raise ValueError(f'{sheet}!{address}: numero invalido') from exc
+                if not math.isfinite(value):raise ValueError('Numero invalido')
+            if sheet not in roots:roots[sheet]=ET.fromstring(z.read(parts[sheet]))
+            root=roots[sheet]
+            data=root.find(f'{{{NS}}}sheetData')
+            rownum=int(re.search(r'\d+$',address).group())
+            row=next((r for r in data if int(r.attrib['r'])==rownum),None)
+            if row is None:
+                row=ET.SubElement(data,f'{{{NS}}}row',{'r':str(rownum)})
+                data[:]=sorted(data,key=lambda n:int(n.attrib.get('r',0)))
+            cell=next((c for c in row if c.attrib.get('r')==address),None)
+            if cell is None:
+                from openpyxl.utils.cell import column_index_from_string
+                cell=ET.SubElement(row,f'{{{NS}}}c',{'r':address})
+                row[:]=sorted(row,key=lambda n:column_index_from_string(re.match('[A-Z]+',n.attrib['r']).group()))
+            for child in list(cell):cell.remove(child)
+            cell.attrib.pop('t',None)
+            if value not in (None,''):
+                if isinstance(value,(float,int)):
+                    ET.SubElement(cell,f'{{{NS}}}v').text=str(value)
+                else:
+                    cell.set('t','inlineStr')
+                    ET.SubElement(ET.SubElement(cell,f'{{{NS}}}is'),f'{{{NS}}}t').text=str(value)
+        for sheet,root in roots.items():changes[parts[sheet]]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
+    book.close()
+    return rewrite(raw,changes)
+
+
+def recalculate(raw):
+    binary=os.environ.get('LIBREOFFICE_PATH') or shutil.which('soffice') or shutil.which('libreoffice')
+    if not binary:raise RuntimeError('LibreOffice no disponible; no se emitira un calculo sin verificar.')
+    with tempfile.TemporaryDirectory(prefix='draft_calc_') as tmp:
+        folder=Path(tmp);source=folder/'input.xlsx'
+        dirty={}
+        with package(raw) as z:
+            for part in sheet_parts(z).values():
+                sheet=ET.fromstring(z.read(part))
+                for cell in sheet.iter(f'{{{NS}}}c'):
+                    if cell.find(f'{{{NS}}}f') is not None:
+                        value=cell.find(f'{{{NS}}}v')
+                        if value is not None:cell.remove(value)
+                dirty[part]=ET.tostring(sheet,encoding='utf-8',xml_declaration=True)
+            workbook=ET.fromstring(z.read('xl/workbook.xml'))
+            props=workbook.find(f'{{{NS}}}calcPr')
+            if props is None:props=ET.SubElement(workbook,f'{{{NS}}}calcPr')
+            props.attrib.update({'calcMode':'auto','fullCalcOnLoad':'1','forceFullCalc':'1','calcId':'0'})
+            dirty['xl/workbook.xml']=ET.tostring(workbook,encoding='utf-8',xml_declaration=True)
+        source.write_bytes(rewrite(raw,dirty))
+        dest=folder/'calculated';dest.mkdir()
+        subprocess.run([binary,'-env:UserInstallation='+(folder/'profile').as_uri(),'--headless','--convert-to','xlsx','--outdir',str(dest),str(source)],
+                       check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                       creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        calculated=(dest/'input.xlsx').read_bytes()
+    values=load_workbook(BytesIO(calculated),data_only=True,keep_links=False)
+    changed={}
+    with package(raw) as z:
+        for name,part in sheet_parts(z).items():
+            root=ET.fromstring(z.read(part))
+            for cell in root.iter(f'{{{NS}}}c'):
+                if cell.find(f'{{{NS}}}f') is None:continue
+                cached=values[name][cell.attrib['r']]
+                if cached.data_type=='e':raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {cached.value}')
+                for tag in ('v','is'):
+                    old=cell.find(f'{{{NS}}}{tag}')
+                    if old is not None:cell.remove(old)
+                val=cached.value
+                cell.attrib.pop('t',None)
+                if isinstance(val,(datetime,date,time)):val=to_excel(val,values.epoch)
+                if isinstance(val,bool):cell.set('t','b');val=int(val)
+                elif isinstance(val,str):cell.set('t','str')
+                ET.SubElement(cell,f'{{{NS}}}v').text='' if val is None else str(val)
+            changed[part]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
+    values.close()
+    return rewrite(raw,changed)
+
+
+def office_profile(folder):
+    """Stable English numeric rendering, independent of the server locale."""
+    user=folder/'user';user.mkdir(parents=True,exist_ok=True)
+    registry=ET.Element('{http://openoffice.org/2001/registry}items',nsmap={'oor':'http://openoffice.org/2001/registry'})
+    item=ET.SubElement(registry,'item',{'{http://openoffice.org/2001/registry}path':'/org.openoffice.Setup/L10N'})
+    for name in ('ooLocale','ooSetupSystemLocale'):
+        prop=ET.SubElement(item,'prop',{'{http://openoffice.org/2001/registry}name':name,'{http://openoffice.org/2001/registry}op':'fuse'})
+        ET.SubElement(prop,'value').text='en-US'
+    (user/'registrymodifications.xcu').write_bytes(ET.tostring(registry,encoding='UTF-8',xml_declaration=True))
+    return folder.as_uri()
