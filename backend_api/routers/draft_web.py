@@ -25,6 +25,11 @@ class Status(BaseModel):
     status:Literal['Approved','Rejected']
 
 
+class Create(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    service_id:int=Field(gt=0)
+
+
 def row(cur,rid,ctx,lock=False):
     cur.execute('SELECT * FROM draft_web_reports WHERE id=%s AND company_code=%s'+(' FOR UPDATE' if lock else ''),(rid,ctx['company']))
     item=cur.fetchone()
@@ -34,7 +39,7 @@ def row(cur,rid,ctx,lock=False):
 
 def public(item,detail=False):
     data={k:v for k,v in item.items() if k not in ('workbook','source_workbook')}
-    if detail:data['workbook_view']=calc.inspect(bytes(item['workbook']))
+    if detail:data['workbook_view']=calc.inspect(bytes(item['workbook']),allow_incomplete=True)
     return data
 
 
@@ -72,6 +77,34 @@ def listing(q:str=Query('',max_length=150),ctx=Depends(access),conn=Depends(get_
         c.execute('''SELECT id,report_number,vessel,client,status,revision,updated_at,results FROM draft_web_reports
             WHERE company_code=%s AND CONCAT_WS(' ',report_number,vessel,client) ILIKE %s ORDER BY id DESC LIMIT 100''',(ctx['company'],'%'+q+'%'))
         return dict(data=c.fetchall())
+
+
+@router.post('/create')
+def create_report(body:Create,ctx=Depends(access),conn=Depends(get_db)):
+    require(ctx,'create')
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            c.execute("SELECT * FROM servicios WHERE consec=%s AND company_code=%s AND tipo='Buque'",(body.service_id,ctx['company']))
+            service=c.fetchone()
+            if not service or not str(service.get('num_informe') or '').strip():raise HTTPException(404,'Servicio no encontrado en esta empresa.')
+            c.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('draft_web:'+ctx['company']+':'+service['num_informe'],))
+            c.execute('SELECT id FROM draft_web_reports WHERE company_code=%s AND report_number=%s',(ctx['company'],service['num_informe']))
+            if c.fetchone():raise HTTPException(409,'Ya existe este informe. Abralo desde la lista para continuar.')
+            source=calc.new_workbook(service)
+            workbook=calc.recalculate(source,allow_incomplete=True)
+            view=calc.inspect(workbook,allow_incomplete=True)
+            narrative={'word_survey_requested_by':service.get('cliente') or '', 'word_on_behalf_of':service.get('cliente') or '',
+                       'word_port':service.get('puerto') or '', 'word_country':service.get('pais') or ''}
+            c.execute('''INSERT INTO draft_web_reports(company_code,service_id,report_number,vessel,client,workbook,source_workbook,
+                source_filename,narrative,results,created_by,updated_by) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *''',
+                (ctx['company'],body.service_id,service['num_informe'],service['buque_contenedor'],service['cliente'],workbook,workbook,
+                 'Draft Survey - plantilla inicial.xlsx',Json(narrative),Json(view['results']),ctx['user'],ctx['user']))
+            result=public(c.fetchone(),True)
+        conn.commit();return result
+    except ValueError as exc:
+        conn.rollback();raise HTTPException(422,str(exc)) from exc
+    except Exception:
+        conn.rollback();raise
 
 
 @router.post('/import')
@@ -127,8 +160,8 @@ def save(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
         from services.draft_web_export import NARRATIVE_FIELDS
         if set(body.narrative)-set(NARRATIVE_FIELDS):raise ValueError('Campos narrativos no permitidos.')
         if any(not isinstance(v,str) or len(v)>6000 for v in body.narrative.values()):raise ValueError('Texto invalido.')
-        updated=calc.recalculate(calc.patch_inputs(bytes(old['workbook']),body.edits))
-        view=calc.inspect(updated)
+        updated=calc.recalculate(calc.patch_inputs(bytes(old['workbook']),body.edits),allow_incomplete=not body.submit)
+        view=calc.inspect(updated,allow_incomplete=not body.submit)
         with conn.cursor(cursor_factory=RealDictCursor) as c:
             current=row(c,rid,ctx,True)
             if current['revision']!=body.revision:raise HTTPException(409,'Otro usuario guardo durante el calculo. Sus cambios no fueron aplicados.')
@@ -153,6 +186,9 @@ def status(rid:int,body:Status,ctx=Depends(access),conn=Depends(get_db)):
             item=row(c,rid,ctx,True)
             if item['revision']!=body.revision:raise HTTPException(409,'El informe cambio.')
             if body.status=='Approved' and item['status']!='Pending for review':raise HTTPException(409,'Envie el informe a revision primero.')
+            if body.status=='Approved':
+                try:calc.inspect(bytes(item['workbook']))
+                except ValueError as exc:raise HTTPException(422,str(exc)) from exc
             archive(c,item,ctx['user'])
             c.execute('UPDATE draft_web_reports SET status=%s,revision=revision+1,updated_by=%s,updated_at=NOW() WHERE id=%s RETURNING *',(body.status,ctx['user'],rid))
             result=public(c.fetchone(),True)
@@ -164,7 +200,9 @@ def status(rid:int,body:Status,ctx=Depends(access),conn=Depends(get_db)):
 def export(rid:int,format:Literal['excel','word','presentation','pdf','complete','source'],ctx=Depends(access),conn=Depends(get_db)):
     with conn.cursor(cursor_factory=RealDictCursor) as c:item=dict(row(c,rid,ctx))
     from services.draft_web_export import build
-    try:content=bytes(item['source_workbook']) if format=='source' else build(item,format)
+    try:
+        if format!='source':calc.inspect(bytes(item['workbook']))
+        content=bytes(item['source_workbook']) if format=='source' else build(item,format)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     extension='xlsx' if format in ('excel','source') else 'docx' if format=='word' else 'pdf'
     media='application/pdf' if extension=='pdf' else 'application/vnd.openxmlformats-officedocument.'+('spreadsheetml.sheet' if extension=='xlsx' else 'wordprocessingml.document')

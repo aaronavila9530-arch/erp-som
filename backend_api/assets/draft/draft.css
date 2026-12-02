@@ -6,3 +6,5 @@
 @media(max-width:560px){.som-draft .draft-tabs{gap:0}.som-draft .draft-tabs button{min-width:0;flex:1;padding:8px}.som-draft .draft-tabs select{width:100%;border-top:1px solid #cbd1d5}.som-draft .draft-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.som-draft .draft-results strong{font-size:15px}}
 .som-draft .draft-sheet td{overflow-wrap:normal}.som-draft .draft-sheet .draft-vertical>span{writing-mode:vertical-rl;transform:rotate(180deg);margin:auto;white-space:nowrap;padding:4px 2px}
 .som-draft .draft-brand{display:block;width:210px;height:110px;object-fit:contain;margin:auto;max-width:90%}
+.som-draft .draft-sheet input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:5px auto;accent-color:#087b78;cursor:pointer}
+.som-draft #draft-create,.som-draft #draft-upload button{background:#087b78;color:#fff;border-color:#087b78}

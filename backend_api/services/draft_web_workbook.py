@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from functools import lru_cache
 from lxml import etree as ET
 
 from openpyxl import load_workbook
@@ -29,6 +30,12 @@ PRINT_SHEETS = ('Draft', 'E', 'D1', 'D2')
 READINGS = ('A8','E8','A9','E9','A10','E10','Z8','AD8','Z9','AD9','Z10','AD10')
 RESULTS = {'initial_net':'M32','final_net':'AG33','initial_figure':'M34',
            'survey_figure':'AG34','bl_figure':'AG35','difference':'AG36'}
+FLAG_GROUPS={'Draft':[('AN3','AN4')]+[tuple(f'{col}{r}' for col in ('I','J','K')) for r in range(30,37)],
+             'General':[('B30','G30')]+[(f'W{r}',f'AC{r}') for r in range(34,40)]}
+
+
+def flag_group(sheet,address):
+    return next((f'{sheet}:{group[0]}' for group in FLAG_GROUPS.get(sheet,[]) if address in group),None)
 
 
 def validate_source(raw):
@@ -175,15 +182,86 @@ def input_schema(book):
             for c in row:
                 if isinstance(c.value,(float,int)) and not isinstance(c.value,bool):
                     result.setdefault((sheet.title,c.coordinate),f'{sheet.title} {c.coordinate}')
+    for sheet,address in template_numeric_cells():
+        if sheet in book and book[sheet][address].data_type!='f':
+            result.setdefault((sheet,address),f'{sheet} {address}')
     for address in ('S19','AU9','A37'):
         if book['Draft'][address].data_type!='f':result[('Draft',address)]={'S19':'Decimal correction (Y/N)','AU9':'Final mid marks','A37':'Remarks'}[address]
     for address in ('X1','X3'):
         result.pop(('General',address),None)
+    for address,label in (('A28','Hydrostatic tables issued by / date'),('A42','Remarks regarding reliability')):
+        if book['General'][address].data_type!='f':result[('General',address)]=label
     if book['D2']['AJ10'].data_type!='f':result[('D2','AJ10')]='Final sounding trim (m)'
+    for sheet,groups in FLAG_GROUPS.items():
+        for group in groups:
+            for address in group:
+                if book[sheet][address].data_type!='f':result[sheet,address]=f'{sheet} {address}'
     return result
 
 
+@lru_cache(maxsize=1)
+def template_numeric_cells():
+    book=load_workbook(TEMPLATE,keep_links=False)
+    cells=frozenset((s.title,c.coordinate) for s in book for row in s for c in row
+                    if type(c.value) in (int,float))
+    book.close()
+    return cells
+
+
+def date_kind(sheet,address):
+    if sheet=='Draft':
+        if address in ('T2','AS2'):return 'date'
+        if address in ('T3','T4','AS3','AS4'):return 'time'
+    return None
+
+
+def new_workbook(service):
+    """Blank official form; retain formulas/styles, never another vessel's data."""
+    raw=TEMPLATE.read_bytes()
+    book=load_workbook(BytesIO(raw),keep_links=False)
+    schema=input_schema(book)
+    clear=set(schema)|{('General','A28'),('General','A42'),('Draft','A37')}
+    seeds={('General','X1'):service['buque_contenedor'],('General','X3'):service['num_informe'],
+           ('General','AB12'):service.get('cliente') or '',('General','AB13'):service.get('cliente') or '',
+           ('General','H16'):service.get('puerto') or '',('General','AB16'):service.get('puerto') or '',
+           ('Draft','AB4'):' - '.join(str(service.get(k) or '') for k in ('puerto','pais')).strip(' -'),
+           ('Draft','S19'):'N'}
+    fixes={('Draft','G18'):'Deductions!P42',('Deductions','P25'):'+M25*J25',('Deductions','P26'):'+M26*J26'}
+    output=BytesIO()
+    with ZipFile(BytesIO(raw)) as source,ZipFile(output,'w',ZIP_DEFLATED) as dest:
+        parts=sheet_parts(source);changes={}
+        for name,part in parts.items():
+            tree=ET.fromstring(source.read(part));data=tree.find(f'{{{NS}}}sheetData')
+            cells={c.get('r'):c for c in tree.iter(f'{{{NS}}}c')}
+            targets={a for s,a in clear|set(seeds)|set(fixes) if s==name}
+            for address in targets:
+                if book[name][address].data_type=='f' and (name,address) not in fixes:continue
+                cell=cells.get(address)
+                if cell is None:
+                    rownum=int(re.search(r'\d+$',address).group())
+                    row=next((r for r in data if int(r.get('r'))==rownum),None)
+                    if row is None:row=ET.SubElement(data,f'{{{NS}}}row',r=str(rownum))
+                    cell=ET.SubElement(row,f'{{{NS}}}c',r=address)
+                for child in list(cell):cell.remove(child)
+                cell.attrib.pop('t',None)
+                if (name,address) in fixes:ET.SubElement(cell,f'{{{NS}}}f').text=fixes[name,address]
+                elif (name,address) in seeds:
+                    cell.set('t','inlineStr')
+                    ET.SubElement(ET.SubElement(cell,f'{{{NS}}}is'),f'{{{NS}}}t').text=str(seeds[name,address])
+            from openpyxl.utils.cell import coordinate_to_tuple
+            for cell in active_formula_cells(tree):
+                cached=cell.find(f'{{{NS}}}v')
+                if cached is not None:cell.remove(cached)
+            for row in data:row[:]=sorted(row,key=lambda c:coordinate_to_tuple(c.get('r'))[1])
+            data[:]=sorted(data,key=lambda r:int(r.get('r')))
+            changes[part]=ET.tostring(tree,encoding='utf-8',xml_declaration=True)
+        for item in source.infolist():dest.writestr(item,changes.get(item.filename,source.read(item.filename)))
+    book.close()
+    return prepare_source(output.getvalue())
+
+
 def numeric_input(book,sheet,address):
+    if flag_group(sheet,address):return False
     if sheet=='Draft':
         text_keys={'cargo','port_from','port_to','init_date','final_date','init_time_from','init_time_to','final_time_from','final_time_to'}
         for key,target in DraftSurveyExcelGenerator.EXCEL_MAPPING['Draft']['fields'].items():
@@ -195,8 +273,9 @@ def numeric_input(book,sheet,address):
         for key,target in DraftSurveyExcelGenerator.EXCEL_MAPPING['General']['fields'].items():
             if anchor(book[sheet],target)==address:return key in numeric_keys
     if sheet=='Deductions' and re.fullmatch(r'(D|G|J|M|W|Z|AC|AF)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address):return True
+    if sheet=='Deductions' and re.fullmatch(r'(A|T)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address):return False
     if sheet in ('D1','D2') and address=='AJ10':return True
-    return isinstance(book[sheet][address].value,(int,float))
+    return isinstance(book[sheet][address].value,(int,float)) or (sheet,address) in template_numeric_cells()
 
 
 def compare_formula_results(before,after,tolerance=1e-8):
@@ -236,7 +315,7 @@ def active_formula_cells(sheet):
         yield cell
 
 
-def inspect(raw):
+def inspect(raw,allow_incomplete=False):
     package(raw).close()
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
     cached=formula_values(raw)
@@ -251,16 +330,20 @@ def inspect(raw):
         for (sheet,address),label in schema.items():
             if sheet!=name:continue
             cell=book[sheet][address]; value=cell.value
-            kind='date' if isinstance(value,(datetime,date)) else 'time' if isinstance(value,time) else 'number' if numeric_input(book,sheet,address) else 'text'
+            group=flag_group(sheet,address)
+            kind='flag' if group else date_kind(sheet,address) or ('date' if isinstance(value,(datetime,date)) else 'time' if isinstance(value,time) else 'number' if numeric_input(book,sheet,address) else 'text')
             if isinstance(value,datetime):value=value.date().isoformat()
             elif isinstance(value,(date,time)):value=value.isoformat()
-            cells.append(dict(address=address,label=label,value=value,kind=kind,format=cell.number_format))
+            cells.append(dict(address=address,label=label,value=value,kind=kind,format=cell.number_format,group=group))
         if cells:sections.append(dict(name=name,cells=cells))
     results={k:cached_value('Draft',v) for k,v in RESULTS.items()}
-    if any(type(value) not in (int,float) or not math.isfinite(value) for value in results.values()):
+    errors=[f'{s}!{a}: {v}' for (s,a),(_,v) in cached.items() if isinstance(v,str) and v.startswith(('#DIV/0!','#VALUE!','#REF!','#N/A','#NAME?','#NUM!','#NULL!'))]
+    invalid=any(type(value) not in (int,float) or not math.isfinite(value) for value in results.values())
+    if (invalid or errors) and not allow_incomplete:
         raise ValueError('El informe no tiene todos los resultados numericos calculados.')
+    if invalid or errors:results={k:None for k in RESULTS}
     result=dict(sections=sections,results=results,vessel=str(cached_value('General','X1') or ''),
-                report_number=str(cached_value('General','X3') or ''),formula_count=len(cached))
+                report_number=str(cached_value('General','X3') or ''),formula_count=len(cached),calculation_pending=bool(invalid or errors),calculation_errors=errors[:30])
     result['deductions']=[]
     for phase,cols in [('Initial',('A','D','G','J','M','P')),('Final',('T','W','Z','AC','AF','AI'))]:
         for label,rows in [('Ballast',range(11,41)),('Fresh water',range(47,53))]:
@@ -318,7 +401,8 @@ def sheet_layout(sheet,value_at,area,editable=()):
         visible=[];i=0
         while i<len(cells):
             cell=cells[i];i+=1
-            if isinstance(cell['value'],str) and len(cell['value'])>3 and cell['colspan']==1 and cell['rowspan']==1:
+            blank_text=(sheet.title,cell['address']) in editable and cell['value'] is None and not numeric_input(sheet.parent,sheet.title,cell['address']) and not date_kind(sheet.title,cell['address']) and not flag_group(sheet.title,cell['address'])
+            if ((isinstance(cell['value'],str) and len(cell['value'])>3) or blank_text) and cell['colspan']==1 and cell['rowspan']==1:
                 while i<len(cells):
                     next_cell=cells[i]
                     if coordinate_to_tuple(next_cell['address'])[1]!=coordinate_to_tuple(cell['address'])[1]+cell['colspan']:break
@@ -332,6 +416,12 @@ def sheet_layout(sheet,value_at,area,editable=()):
 def patch_inputs(raw, edits):
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
     allowed=input_schema(book)
+    proposed={(e.get('sheet'),e.get('address')):e.get('value') for e in edits}
+    for sheet,groups in FLAG_GROUPS.items():
+        for group in groups:
+            if not any((sheet,a) in proposed for a in group):continue
+            if sum(str(proposed.get((sheet,a),book[sheet][a].value) or '').upper()=='X' for a in group)>1:
+                raise ValueError('Seleccione una sola opcion en '+sheet+' '+group[0])
     changes={}
     with package(raw) as z:
         parts=sheet_parts(z)
@@ -344,12 +434,13 @@ def patch_inputs(raw, edits):
             if (sheet,address) not in allowed:
                 raise ValueError(f'Celda no editable: {sheet}!{address}')
             value=edit.get('value')
+            if flag_group(sheet,address) and value not in ('X','',None):raise ValueError('Opcion invalida: '+address)
             if isinstance(value,str) and (len(value)>4000 or value.startswith(('=','+','@'))):
                 raise ValueError('El dato debe ser un valor, no una formula.')
             if isinstance(value,(dict,list,bool)) or isinstance(value,float) and not math.isfinite(value):
                 raise ValueError('Valor de celda invalido.')
             old=book[sheet][address]
-            if old.is_date and value not in (None,''):
+            if (old.is_date or date_kind(sheet,address)) and value not in (None,''):
                 value=to_excel(datetime.fromisoformat(str(value)) if '-' in str(value) else time.fromisoformat(str(value)),book.epoch)
             elif sheet=='Deductions' and re.fullmatch(r'(G|Z)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address) and str(value).upper() in ('EMPTY','GAUGE'):
                 value=str(value).upper()
@@ -383,7 +474,7 @@ def patch_inputs(raw, edits):
     return rewrite(raw,changes)
 
 
-def recalculate(raw):
+def recalculate(raw,allow_incomplete=False):
     binary=os.environ.get('LIBREOFFICE_PATH') or shutil.which('soffice') or shutil.which('libreoffice')
     if not binary:raise RuntimeError('LibreOffice no disponible; no se emitira un calculo sin verificar.')
     with tempfile.TemporaryDirectory(prefix='draft_calc_') as tmp:
@@ -415,7 +506,7 @@ def recalculate(raw):
             root=ET.fromstring(z.read(part))
             for cell in active_formula_cells(root):
                 cached=values[name][cell.attrib['r']]
-                if cached.data_type=='e':raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {cached.value}')
+                if cached.data_type=='e' and not allow_incomplete:raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {cached.value}')
                 for tag in ('v','is'):
                     old=cell.find(f'{{{NS}}}{tag}')
                     if old is not None:cell.remove(old)
@@ -423,7 +514,7 @@ def recalculate(raw):
                 cell.attrib.pop('t',None)
                 if isinstance(val,(datetime,date,time)):val=to_excel(val,values.epoch)
                 if isinstance(val,bool):cell.set('t','b');val=int(val)
-                elif isinstance(val,str):cell.set('t','str')
+                elif isinstance(val,str):cell.set('t','e' if cached.data_type=='e' else 'str')
                 ET.SubElement(cell,f'{{{NS}}}v').text='' if val is None else str(val)
             changed[part]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
     values.close()

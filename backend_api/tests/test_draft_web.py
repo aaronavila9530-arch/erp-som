@@ -61,8 +61,31 @@ class DraftBoundaryTests(unittest.TestCase):
         edit=dict(sheet='Draft',address='A8',value=12)
         with self.assertRaises(ValueError):calc.patch_inputs(self.raw,[edit,edit])
 
+    def test_loading_options_are_mutually_exclusive(self):
+        with self.assertRaises(ValueError):
+            calc.patch_inputs(self.raw,[dict(sheet='Draft',address=a,value='X') for a in ('AN3','AN4')])
+        result=calc.patch_inputs(self.raw,[dict(sheet='Draft',address='AN3',value=''),dict(sheet='Draft',address='AN4',value='X')])
+        book=load_workbook(BytesIO(result));self.assertIsNone(book['Draft']['AN3'].value)
+        self.assertEqual(book['Draft']['AN4'].value,'X');book.close()
+
     def test_invalid_zip_rejected(self):
         with self.assertRaises(ValueError):calc.package(b'not an Excel')
+
+    def test_blank_numeric_schema_and_dates_remain_editable(self):
+        raw=calc.new_workbook(dict(buque_contenedor='MV NEW',num_informe='NEW-TEST',cliente='Client',puerto='Caldera',pais='Costa Rica'))
+        book=load_workbook(BytesIO(raw))
+        self.assertEqual(book['General']['X1'].value,'MV NEW')
+        for address in ('A8','M29','BH27','BB3'):
+            self.assertIsNone(book['Draft'][address].value)
+            self.assertIn(('Draft',address),calc.input_schema(book))
+            self.assertTrue(calc.numeric_input(book,'Draft',address))
+        book.close()
+        updated=calc.patch_inputs(raw,[dict(sheet='Draft',address='BB3',value='4000.5'),dict(sheet='Draft',address='T2',value='2026-12-02')])
+        book=load_workbook(BytesIO(updated))
+        self.assertEqual(book['Draft']['BB3'].value,4000.5)
+        self.assertEqual(book['Draft']['T2'].value.year,2026)
+        self.assertEqual(book['Draft']['G18'].value,'=Deductions!P42')
+        book.close()
 
     def test_covered_formulas_are_dormant(self):
         sheet=calc.ET.fromstring(f'''<worksheet xmlns="{calc.NS}">
