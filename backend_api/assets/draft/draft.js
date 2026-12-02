@@ -50,7 +50,7 @@
       $('#draft-upload').onsubmit=e=>{e.preventDefault();const body=new FormData(e.target);run(async()=>editor(await json(creating?'/create':'/import','POST',creating?{service_id:Number(body.get('service_id'))}:body)));};
     }
     function editor(record){
-      if(!alive())return;s.record=record;s.dirty=false;
+      if(!alive())return;const previousPanel=s.record?.id===record.id?s.panel:null;s.record=record;s.dirty=false;
       const editable=s.boot.permissions.edit&&record.status!=='Approved';
       const sections=record.workbook_view.sections;
       shell(`<div class="draft-tools"><button id="draft-back">Volver</button><strong>${esc(record.report_number)} · ${esc(record.vessel)}</strong><span>${esc(record.status)} · Rev. ${record.revision}</span></div><div class="draft-results">${[['initial_net','Initial net'],['final_net','Final net'],['survey_figure','Draft figure'],['bl_figure','B/L figure'],['difference','Difference']].map(([k,l])=>`<div><span>${l} (MT)</span><strong title="${esc(record.results[k])}">${amount(record.results[k])}</strong></div>`).join('')}</div><div class="draft-tools">${editable?'<button id="draft-save">Guardar y recalcular</button><button id="draft-submit">Enviar a revision</button>':''}${s.boot.permissions.approve?'<button id="draft-approve">Aprobar</button><button id="draft-reject">Rechazar</button>':''}<select id="draft-format" aria-label="Exportable"><option value="complete">Presentacion + informe + certificados PDF</option><option value="word">Informe Word</option><option value="excel">Excel completo</option><option value="pdf">Informe PDF</option><option value="presentation">Presentacion PDF</option><option value="source">Excel original</option></select><button id="draft-download">Descargar</button><span id="draft-state" role="status"></span></div><nav class="draft-tabs" aria-label="Hojas del informe">${sections.map((g,i)=>`<button data-tab="${i}" aria-pressed="${i===0}">${esc(g.name)}</button>`).join('')}<button data-tab="narrative" aria-pressed="false">Report</button></nav><form id="draft-form">${sections.map((g,i)=>`<section data-panel="${i}" ${i?'hidden':''}><h3>${esc(g.name)}</h3><div class="draft-fields">${g.cells.map(c=>`<label><span>${esc(c.label)} <small>${esc(c.address)}</small></span><input data-sheet="${esc(g.name)}" data-address="${esc(c.address)}" data-kind="${c.kind}" type="${['date','time'].includes(c.kind)?c.kind:'text'}" ${c.kind==='number'?'inputmode="decimal"':''} ${c.kind==='time'?'step="1"':''} value="${esc(c.value)}" ${editable?'':'disabled'}></label>`).join('')}</div></section>`).join('')}<section data-panel="narrative" hidden><h3>Report</h3><div class="draft-fields">${Object.entries(s.boot.narrative_fields).map(([k,l])=>`<label>${esc(l)}<input data-narrative="${esc(k)}" value="${esc(record.narrative[k])}" ${editable?'':'disabled'}></label>`).join('')}</div></section></form>`);
@@ -86,23 +86,27 @@
         }).join('')}</tr>`).join('')}</tbody></table></div>`;
       }
       if(layouts){
+        let hydroPanel='';
         for(const name of ['Draft','General']){
           const index=sections.findIndex(g=>g.name===name),layout=layouts[name];if(index<0||!layout)continue;
           const panel=root.querySelector(`[data-panel="${index}"]`);
           const inputs=new Map([...panel.querySelectorAll('[data-address]')].map(e=>[e.dataset.address,e])),used=new Set();
           let content=worksheet(layout,inputs,used,name==='Draft'?'Initial / Final Draft Survey':'Vessel / Survey');
-          if(name==='Draft'&&layouts.Hydrostatics)content+=`<details class="draft-support"><summary>Hydrostatic tables & interpolation</summary>${worksheet(layouts.Hydrostatics,inputs,used,'Hydrostatic tables')}</details>`;
+          if(name==='Draft'&&layouts.Hydrostatics)hydroPanel=`<section data-panel="hydro" hidden>${worksheet(layouts.Hydrostatics,inputs,used,'Hydrostatic tables & interpolation')}</section>`;
           const remaining=[...inputs].filter(([a])=>!used.has(a)).map(([,input])=>input.closest('label').outerHTML).join('');
           panel.innerHTML=content+(remaining?`<details class="draft-support"><summary>Additional inputs</summary><div class="draft-fields">${remaining}</div></details>`:'');
         }
+        if(hydroPanel)$('#draft-form').insertAdjacentHTML('beforeend',hydroPanel);
         const tabs=root.querySelector('.draft-tabs'),mainNames=['Draft','General','Deductions'];
         const annexes=sections.map((g,i)=>({name:g.name,index:i})).filter(g=>!mainNames.includes(g.name));
-        tabs.innerHTML=mainNames.map(name=>{const i=sections.findIndex(g=>g.name===name);return i<0?'':`<button type="button" data-tab="${i}" aria-pressed="${name==='Draft'}">${name}</button>`;}).join('')+'<button type="button" data-tab="narrative" aria-pressed="false">Report</button>'+(annexes.length?`<select id="draft-annex" aria-label="Anexos de calculo"><option value="">Anexos</option>${annexes.map(g=>`<option value="${g.index}">${esc(g.name)}</option>`).join('')}</select>`:'');
+        tabs.innerHTML=mainNames.map(name=>{const i=sections.findIndex(g=>g.name===name);return i<0?'':`<button type="button" data-tab="${i}" aria-pressed="${name==='Draft'}">${name}</button>`+(name==='Draft'&&hydroPanel?'<button type="button" data-tab="hydro" aria-pressed="false">Tablas hidrostáticas</button>':'');}).join('')+'<button type="button" data-tab="narrative" aria-pressed="false">Report</button>'+(annexes.length?`<select id="draft-annex" aria-label="Anexos de calculo"><option value="">Anexos</option>${annexes.map(g=>`<option value="${g.index}">${esc(g.name)}</option>`).join('')}</select>`:'');
         const initial=String(sections.findIndex(g=>g.name==='Draft'));
         root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==initial);
-        if($('#draft-annex'))$('#draft-annex').onchange=e=>{if(!e.target.value)return;root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed','false'));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==e.target.value);};
+        if($('#draft-annex'))$('#draft-annex').onchange=e=>{if(e.target.value)showPanel(e.target.value);};
       }
-      root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{root.querySelectorAll('[data-tab]').forEach(n=>n.setAttribute('aria-pressed',String(n===b)));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab);});
+      function showPanel(value){s.panel=value;root.querySelectorAll('[data-tab]').forEach(n=>n.setAttribute('aria-pressed',String(n.dataset.tab===value)));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==value);if($('#draft-annex'))$('#draft-annex').value=[...$('#draft-annex').options].some(o=>o.value===value)?value:'';}
+      root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showPanel(b.dataset.tab));
+      showPanel(previousPanel??(layouts?String(sections.findIndex(g=>g.name==='Draft')):'0'));
       $('#draft-form').onsubmit=e=>e.preventDefault();
       $('#draft-form').oninput=e=>{if(e.target.type==='checkbox'&&e.target.checked)root.querySelectorAll('[data-flag-group]').forEach(input=>{if(input!==e.target&&input.dataset.flagGroup===e.target.dataset.flagGroup)input.checked=false;});s.dirty=true;$('#draft-state').textContent='Cambios sin guardar; resultados anteriores.';};
       $('#draft-back').onclick=()=>{if(canLeave())run(()=>list());};

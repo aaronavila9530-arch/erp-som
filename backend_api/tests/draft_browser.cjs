@@ -47,8 +47,19 @@ const somCss=fs.readFileSync(path.join(root,'backend_api/routers/som_web.py'),'u
    await page.getByRole('button',{name:'General',exact:true}).click();
    await page.screenshot({path:path.join(out,`draft-general-${company}.png`),fullPage:true});
    await page.getByRole('button',{name:'Draft',exact:true}).click();
-   await page.getByText('Hydrostatic tables & interpolation',{exact:true}).click();
+   await page.getByRole('button',{name:'Tablas hidrostáticas',exact:true}).click();
    await page.locator('[data-sheet=Draft][data-address=BG27]').fill('11.66');
+   await page.locator('[data-sheet=Draft][data-address=BH27]').fill('64111.3');
+   await page.locator('#draft-save').click();await page.getByText(/Rev. 2/).waitFor();
+   assert.equal(await page.getByRole('button',{name:'Tablas hidrostáticas',exact:true}).getAttribute('aria-pressed'),'true');
+   assert(writes.at(-1).edits.some(e=>e.address==='BH27'&&e.value==='64111.3'));
+   assert.equal(await page.locator('[data-address=BH28]').count(),0);
+   for(const width of [1440,800,390]){
+    await page.setViewportSize({width,height:1000});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const pane=page.locator('[data-panel=hydro]');assert(await pane.isVisible());
+    await page.screenshot({path:path.join(out,`draft-hydro-${company}-${width}.png`),fullPage:true});
+   }
+   await page.setViewportSize({width:1440,height:1000});
    await page.screenshot({path:path.join(out,`draft-hydro-${company}.png`),fullPage:true});
   }
   assert.deepEqual(errors,[]);console.log('PASS Draft: MSL/MCI, protected formulas/identity, edit/save, conflict retention, desktop/tablet/mobile.');

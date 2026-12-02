@@ -8,3 +8,4 @@
 .som-draft .draft-brand{display:block;width:210px;height:110px;object-fit:contain;margin:auto;max-width:90%}
 .som-draft .draft-sheet input[type=checkbox]{width:16px;height:16px;min-height:16px;margin:5px auto;accent-color:#087b78;cursor:pointer}
 .som-draft #draft-create,.som-draft #draft-upload button{background:#087b78;color:#fff;border-color:#087b78}
+@media(max-width:560px){.som-draft .draft-tabs button{flex:1 1 auto;min-width:max-content;height:auto;min-height:38px;white-space:nowrap}}
