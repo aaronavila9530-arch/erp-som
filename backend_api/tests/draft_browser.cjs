@@ -25,6 +25,7 @@ const somCss=fs.readFileSync(path.join(root,'backend_api/routers/som_web.py'),'u
    await page.goto('http://draft.test/');
    await page.evaluate(company=>SOMDraft.mount(document.querySelector('#somReportWorkspace'),{company,headers:()=>({'X-Company-Code':company})}),company);
    await page.locator('[data-open]').click();await page.locator('#draft-form').waitFor();
+   assert.equal(await page.locator('.draft-sheet thead, .draft-sheet th').count(),0);
    assert.equal(await page.locator('[data-address=AG34]').count(),0);
    assert.equal(await page.locator('[data-address=X1]').count(),0);
    assert.equal(await page.locator('[data-address]').count(),view.sections.reduce((n,g)=>n+g.cells.length,0));

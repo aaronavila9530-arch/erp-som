@@ -77,7 +77,7 @@
       }
       function worksheet(layout,inputs,used,title){
         const total=layout.widths.reduce((a,b)=>a+b,0);
-        return `<div class="draft-sheet-scroll" tabindex="0" role="region" aria-label="${esc(title)}"><table class="draft-sheet" aria-label="${esc(title)}" style="--sheet-width:${Math.max(1120,total*1.25)}px"><colgroup><col style="width:32px">${layout.widths.map(w=>`<col style="width:${w/total*100}%">`).join('')}</colgroup><thead><tr><th></th>${layout.columns.map(c=>`<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${layout.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(c=>{
+        return `<div class="draft-sheet-scroll" tabindex="0" role="region" aria-label="${esc(title)}"><table class="draft-sheet" aria-label="${esc(title)}" style="--sheet-width:${Math.max(1120,total*1.25)}px"><colgroup>${layout.widths.map(w=>`<col style="width:${w/total*100}%">`).join('')}</colgroup><tbody>${layout.rows.map(row=>`<tr>${row.cells.map(c=>{
           const input=inputs.get(c.address);if(input)used.add(c.address);
           const borders=c.borders.map((b,i)=>b?`border-${['top','right','bottom','left'][i]}:1px solid #7b858a`: '').filter(Boolean);
           const styles=[...borders,c.fill?`background:${c.fill}`:'',c.color?`color:${c.color}`:'',c.bold?'font-weight:700':'',`text-align:${['left','center','right'].includes(c.align)?c.align:typeof c.value==='number'?'right':'left'}`].filter(Boolean).join(';');
