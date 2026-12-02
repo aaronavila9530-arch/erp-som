@@ -269,8 +269,64 @@ def inspect(raw):
                 table['rows'].append([{'address':f'{col}{r}','value':cached_value('Deductions',f'{col}{r}'),
                     'editable':('Deductions',f'{col}{r}') in schema} for col in cols])
             result['deductions'].append(table)
+    # Presentation metadata only: this never rewrites cells or evaluates formulas.
+    result['layouts']={
+        'Draft': sheet_layout(book['Draft'],cached_value,'A1:AW37',schema),
+        'Hydrostatics': sheet_layout(book['Draft'],cached_value,'BA1:BK53',schema),
+        'General': sheet_layout(book['General'],cached_value,'A1:AM54',schema),
+    }
     book.close()
     return result
+
+
+def sheet_layout(sheet,value_at,area,editable=()):
+    from openpyxl.utils.cell import range_boundaries,get_column_letter,coordinate_to_tuple
+    left,top,right,bottom=range_boundaries(area)
+    merges={};covered=set()
+    for region in sheet.merged_cells.ranges:
+        if region.min_col<left or region.min_row<top or region.max_col>right or region.max_row>bottom:continue
+        merges[(region.min_row,region.min_col)]=(region.max_row-region.min_row+1,region.max_col-region.min_col+1)
+        covered.update((r,c) for r in range(region.min_row,region.max_row+1) for c in range(region.min_col,region.max_col+1) if (r,c)!=(region.min_row,region.min_col))
+    def rgb(color):
+        if color and color.type=='rgb' and re.fullmatch(r'[0-9A-Fa-f]{8}',color.rgb):return '#'+color.rgb[-6:]
+        if color and color.type=='indexed':
+            from openpyxl.styles.colors import COLOR_INDEX
+            if 0<=color.indexed<len(COLOR_INDEX):return '#'+COLOR_INDEX[color.indexed][-6:]
+        if color and color.type=='theme' and color.theme in (0,1):return '#ffffff' if color.theme==0 else '#000000'
+        return None
+    widths=[]
+    for col in range(left,right+1):
+        width=sheet.sheet_format.defaultColWidth or 8.43
+        for dim in sheet.column_dimensions.values():
+            if dim.min<=col<=dim.max:width=dim.width;break
+        widths.append(max(10,round(width*7+5)))
+    rows=[]
+    for row in range(top,bottom+1):
+        cells=[]
+        for col in range(left,right+1):
+            if (row,col) in covered:continue
+            cell=sheet.cell(row,col);value=value_at(sheet.title,cell.coordinate)
+            if isinstance(value,(datetime,date,time)):value=value.isoformat()
+            rs,cs=merges.get((row,col),(1,1))
+            cells.append(dict(address=cell.coordinate,value=value,format=cell.number_format,
+                formula=cell.data_type=='f',rowspan=rs,colspan=cs,bold=bool(cell.font.bold),
+                fill=rgb(cell.fill.fgColor) if cell.fill.patternType=='solid' else None,
+                color=rgb(cell.font.color),align=cell.alignment.horizontal,rotation=cell.alignment.textRotation,
+                borders=[bool(getattr(cell.border,side).style) if getattr(cell.border,side) else False for side in ('top','right','bottom','left')]))
+        # Excel lets unmerged text spill into empty neighbours. Allocate that
+        # visual space without swallowing any editable or calculated cell.
+        visible=[];i=0
+        while i<len(cells):
+            cell=cells[i];i+=1
+            if isinstance(cell['value'],str) and len(cell['value'])>3 and cell['colspan']==1 and cell['rowspan']==1:
+                while i<len(cells):
+                    next_cell=cells[i]
+                    if coordinate_to_tuple(next_cell['address'])[1]!=coordinate_to_tuple(cell['address'])[1]+cell['colspan']:break
+                    if next_cell['value'] is not None or next_cell['formula'] or next_cell['rowspan']!=1 or (sheet.title,next_cell['address']) in editable:break
+                    cell['colspan']+=next_cell['colspan'];i+=1
+            visible.append(cell)
+        rows.append(dict(number=row,cells=visible))
+    return dict(sheet=sheet.title,columns=[get_column_letter(c) for c in range(left,right+1)],widths=widths,rows=rows)
 
 
 def patch_inputs(raw, edits):

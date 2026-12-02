@@ -72,5 +72,22 @@ class DraftBoundaryTests(unittest.TestCase):
         self.assertEqual([c.get('r') for c in calc.active_formula_cells(sheet)],['A1'])
         self.assertEqual(sheet.find(f'.//{{{calc.NS}}}c[@r="B1"]/{{{calc.NS}}}v').text,'18')
 
+    def test_layout_preserves_editable_cells_and_formula_values(self):
+        from openpyxl import Workbook
+        book=Workbook();sheet=book.active;sheet.title='Draft'
+        sheet['A1']='Long label';sheet['D1']='=1+1';sheet['A2']='Label'
+        sheet.merge_cells('B2:C3');sheet['A3']='Other label'
+        before=BytesIO();book.save(before)
+        layout=calc.sheet_layout(sheet,lambda name,address:2 if address=='D1' else sheet[address].value,'A1:F3',{('Draft','C1')})
+        cells={c['address']:c for row in layout['rows'] for c in row['cells']}
+        self.assertEqual(cells['A1']['colspan'],2)
+        self.assertIn('C1',cells)
+        self.assertTrue(cells['D1']['formula'])
+        self.assertEqual(cells['D1']['value'],2)
+        self.assertEqual(cells['A3']['colspan'],1)
+        self.assertEqual(sheet['D1'].value,'=1+1')
+        self.assertEqual(sheet['A1'].value,'Long label')
+        book.close()
+
 
 if __name__=='__main__':unittest.main()

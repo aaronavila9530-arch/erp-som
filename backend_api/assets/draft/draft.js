@@ -60,6 +60,42 @@
         const advanced=[...existing].filter(([address])=>!used.has(address)).map(([,input])=>input.closest('label').outerHTML).join('');
         panel.innerHTML='<h3>Deductions</h3>'+html+(advanced?'<details class="draft-tanks"><summary>Additional calculation inputs</summary><div class="draft-fields">'+advanced+'</div></details>':'');
       }
+      const layouts=record.workbook_view.layouts;
+      function sheetValue(c){
+        if(c.value==null)return '';
+        if(typeof c.value!=='number')return esc(options.company==='MCI-CR'?String(c.value).replace(/MSL\s+SURVEYOR/g,'MCI SURVEYOR'):c.value);
+        const pattern=(c.format||'General').split(';')[0].replace(/"[^"]*"/g,'');
+        const decimals=pattern.match(/\.([0#]+)/);
+        const digits=decimals?Math.min(decimals[1].length,10):Number.isInteger(c.value)?0:4;
+        return esc(c.value.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits,useGrouping:pattern.includes(',')}));
+      }
+      function worksheet(layout,inputs,used,title){
+        const total=layout.widths.reduce((a,b)=>a+b,0);
+        return `<div class="draft-sheet-scroll" tabindex="0" role="region" aria-label="${esc(title)}"><table class="draft-sheet" aria-label="${esc(title)}" style="--sheet-width:${Math.max(1120,total*1.25)}px"><colgroup><col style="width:32px">${layout.widths.map(w=>`<col style="width:${w/total*100}%">`).join('')}</colgroup><thead><tr><th></th>${layout.columns.map(c=>`<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${layout.rows.map(row=>`<tr><th scope="row">${row.number}</th>${row.cells.map(c=>{
+          const input=inputs.get(c.address);if(input)used.add(c.address);
+          const borders=c.borders.map((b,i)=>b?`border-${['top','right','bottom','left'][i]}:1px solid #7b858a`: '').filter(Boolean);
+          const styles=[...borders,c.fill?`background:${c.fill}`:'',c.color?`color:${c.color}`:'',c.bold?'font-weight:700':'',`text-align:${['left','center','right'].includes(c.align)?c.align:typeof c.value==='number'?'right':'left'}`].filter(Boolean).join(';');
+          const brand=layout.sheet==='Draft'&&c.address==='A1'&&c.value==null&&c.colspan>=10?`<img class="draft-brand" src="/som/logo/${options.company==='MCI-CR'?'mci':'msl'}" alt="${esc(options.company)}">`:null;
+          return `<td rowspan="${c.rowspan}" colspan="${c.colspan}" class="${input?'draft-entry':c.formula?'draft-calculated':'draft-label'} ${c.rotation?'draft-vertical':''}" style="${styles}" title="${esc(layout.sheet+'!'+c.address)}">${brand|| (input?input.outerHTML.replace('data-kind=',`aria-label="${esc(title+' '+c.address)}" data-kind=`):`<span data-cell="${esc(layout.sheet+'!'+c.address)}">${sheetValue(c)}</span>`)}</td>`;
+        }).join('')}</tr>`).join('')}</tbody></table></div>`;
+      }
+      if(layouts){
+        for(const name of ['Draft','General']){
+          const index=sections.findIndex(g=>g.name===name),layout=layouts[name];if(index<0||!layout)continue;
+          const panel=root.querySelector(`[data-panel="${index}"]`);
+          const inputs=new Map([...panel.querySelectorAll('[data-address]')].map(e=>[e.dataset.address,e])),used=new Set();
+          let content=worksheet(layout,inputs,used,name==='Draft'?'Initial / Final Draft Survey':'Vessel / Survey');
+          if(name==='Draft'&&layouts.Hydrostatics)content+=`<details class="draft-support"><summary>Hydrostatic tables & interpolation</summary>${worksheet(layouts.Hydrostatics,inputs,used,'Hydrostatic tables')}</details>`;
+          const remaining=[...inputs].filter(([a])=>!used.has(a)).map(([,input])=>input.closest('label').outerHTML).join('');
+          panel.innerHTML=content+(remaining?`<details class="draft-support"><summary>Additional inputs</summary><div class="draft-fields">${remaining}</div></details>`:'');
+        }
+        const tabs=root.querySelector('.draft-tabs'),mainNames=['Draft','General','Deductions'];
+        const annexes=sections.map((g,i)=>({name:g.name,index:i})).filter(g=>!mainNames.includes(g.name));
+        tabs.innerHTML=mainNames.map(name=>{const i=sections.findIndex(g=>g.name===name);return i<0?'':`<button type="button" data-tab="${i}" aria-pressed="${name==='Draft'}">${name}</button>`;}).join('')+'<button type="button" data-tab="narrative" aria-pressed="false">Report</button>'+(annexes.length?`<select id="draft-annex" aria-label="Anexos de calculo"><option value="">Anexos</option>${annexes.map(g=>`<option value="${g.index}">${esc(g.name)}</option>`).join('')}</select>`:'');
+        const initial=String(sections.findIndex(g=>g.name==='Draft'));
+        root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==initial);
+        if($('#draft-annex'))$('#draft-annex').onchange=e=>{if(!e.target.value)return;root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed','false'));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==e.target.value);};
+      }
       root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{root.querySelectorAll('[data-tab]').forEach(n=>n.setAttribute('aria-pressed',String(n===b)));root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab);});
       $('#draft-form').onsubmit=e=>e.preventDefault();
       $('#draft-form').oninput=()=>{s.dirty=true;$('#draft-state').textContent='Cambios sin guardar; resultados anteriores.';};

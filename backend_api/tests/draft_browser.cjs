@@ -2,6 +2,7 @@ const {chromium}=require('C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntim
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const root=path.resolve(__dirname,'../..'),out=path.join(root,'tmp/draft-web-audit');
 const view=JSON.parse(fs.readFileSync(path.join(out,'view.json'),'utf8'));
+const somCss=fs.readFileSync(path.join(root,'backend_api/routers/som_web.py'),'utf8').split('<style>')[1].split('</style>')[0];
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
  try{
@@ -10,7 +11,8 @@ const view=JSON.parse(fs.readFileSync(path.join(out,'view.json'),'utf8'));
   const item=()=>({id:1,report_number:'2266-2511-2026',vessel:'MV AMIS TREASURE',client:'EL SURCO',revision:1,status:'Draft',workbook_view:structuredClone(view),results:view.results,narrative:{word_imo:'9865362'}});
   await page.route('http://draft.test/**',route=>{
    const req=route.request(),p=new URL(req.url()).pathname,send=json=>route.fulfill({json});
-   if(p==='/')return route.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><style>body{margin:12px;font:14px Arial}${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.css'),'utf8')}</style><main></main><script>${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.js'),'utf8')}</script>`});
+   if(p==='/')return route.fulfill({contentType:'text/html',body:`<meta charset="utf-8"><style>${somCss}${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.css'),'utf8')}</style><main style="background:white"><div id="somReportWorkspace"></div></main><script>${fs.readFileSync(path.join(root,'backend_api/assets/draft/draft.js'),'utf8')}</script>`});
+   if(p.startsWith('/som/logo/'))return route.fulfill({contentType:'image/png',body:fs.readFileSync(path.join(root,'backend_api/assets',p.endsWith('/mci')?'mci_logo.png':'msl_logo.png'))});
    if(p.endsWith('/bootstrap'))return send({ready:true,permissions:{view:true,edit:true,create:true,approve:true},narrative_fields:{word_imo:'IMO'}});
    if(req.method()==='PATCH'){
     writes.push(req.postDataJSON());if(conflict)return route.fulfill({status:409,json:{detail:'Conflicto de version. Cambios no aplicados.'}});
@@ -21,10 +23,14 @@ const view=JSON.parse(fs.readFileSync(path.join(out,'view.json'),'utf8'));
   });
   for(company of ['MSL-CR','MCI-CR']){
    await page.goto('http://draft.test/');
-   await page.evaluate(company=>SOMDraft.mount(document.querySelector('main'),{company,headers:()=>({'X-Company-Code':company})}),company);
+   await page.evaluate(company=>SOMDraft.mount(document.querySelector('#somReportWorkspace'),{company,headers:()=>({'X-Company-Code':company})}),company);
    await page.locator('[data-open]').click();await page.locator('#draft-form').waitFor();
    assert.equal(await page.locator('[data-address=AG34]').count(),0);
    assert.equal(await page.locator('[data-address=X1]').count(),0);
+   assert.equal(await page.locator('[data-address]').count(),view.sections.reduce((n,g)=>n+g.cells.length,0));
+   assert.equal(await page.locator('[data-cell="Draft!AG34"]').innerText(),'51,273.85');
+   const initial=await page.locator('[data-sheet=Draft][data-address=A8]').boundingBox(),final=await page.locator('[data-sheet=Draft][data-address=Z8]').boundingBox();
+   assert(Math.abs(initial.y-final.y)<1);assert(final.x>initial.x);
    await page.getByRole('button',{name:'Draft',exact:true}).click();
    await page.locator('[data-sheet=Draft][data-address=A8]').fill('11.62');
    await page.locator('#draft-save').click();await page.getByText(/Rev. 2/).waitFor();
@@ -37,6 +43,13 @@ const view=JSON.parse(fs.readFileSync(path.join(out,'view.json'),'utf8'));
     await page.setViewportSize({width,height:1000});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:path.join(out,`draft-${company}-${width}.png`),fullPage:true});
    }
+   await page.setViewportSize({width:1440,height:1000});
+   await page.getByRole('button',{name:'General',exact:true}).click();
+   await page.screenshot({path:path.join(out,`draft-general-${company}.png`),fullPage:true});
+   await page.getByRole('button',{name:'Draft',exact:true}).click();
+   await page.getByText('Hydrostatic tables & interpolation',{exact:true}).click();
+   await page.locator('[data-sheet=Draft][data-address=BG27]').fill('11.66');
+   await page.screenshot({path:path.join(out,`draft-hydro-${company}.png`),fullPage:true});
   }
   assert.deepEqual(errors,[]);console.log('PASS Draft: MSL/MCI, protected formulas/identity, edit/save, conflict retention, desktop/tablet/mobile.');
  }finally{await browser.close();}
