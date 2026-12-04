@@ -51,6 +51,16 @@ def render(data, part='complete'):
             if not name.startswith('word/') or not name.endswith('.xml'):
                 continue
             tree = ET.fromstring(source.read(name))
+            if name.startswith('word/header'):
+                # Keep the letterhead within its reserved header area in Word/Writer.
+                for paragraph in tree.findall('.//w:p', NS):
+                    props = paragraph.find('w:pPr', NS)
+                    if props is None:
+                        props = ET.Element(f'{{{W}}}pPr'); paragraph.insert(0, props)
+                    for tag in ('keepNext', 'keepLines', 'spacing'):
+                        for node in props.findall('w:'+tag, NS): props.remove(node)
+                    ET.SubElement(props, f'{{{W}}}spacing', {f'{{{W}}}before':'0', f'{{{W}}}after':'0', f'{{{W}}}line':'240', f'{{{W}}}lineRule':'auto'})
+                    ET.SubElement(props, f'{{{W}}}keepNext', {f'{{{W}}}val':'0'})
             for p in tree.findall('.//w:p', NS):
                 _fill(p, values)
             if name == 'word/document.xml':
