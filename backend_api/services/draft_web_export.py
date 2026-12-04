@@ -23,6 +23,7 @@ NARRATIVE_FIELDS={
     'word_survey_requested_by':'Survey requested by','word_on_behalf_of':'On behalf of',
     'word_port':'Port','word_country':'Country','word_port_registry':'Registry / Flag',
     'word_year':'Year built','word_imo':'IMO','word_holds':'Holds','word_shore_scale':'Shore scale (MT)',
+    'word_pier':'Pier / Berth','word_shore_operator':'Shore scale operator',
     **{f'word_{key}_{part}':label+' '+part for key,label in (
         ('arrived_buoy','Arrival at sea buoy'),('nor_tendered','NOR tendered'),('all_fast','All fast'),
         ('commenced','Commenced discharge'),('completed','Completed discharge')) for part in ('date','time')},
@@ -144,6 +145,9 @@ def report_data(item):
     data.setdefault('word_survey_requested_by',item['client'])
     data.setdefault('word_on_behalf_of',item['client'])
     data['word_commenced']=' '.join(str(data.get(k) or '') for k in ('word_commenced_date','word_commenced_time')).strip()
+    if item['company_code']=='MCI-CR':
+        data['word_location']=' - '.join(str(data.get(k) or '').strip() for k in ('word_port','word_country') if data.get(k)) or str(value(draft,'AB4') or '')
+        data['word_surveyor']=' / '.join(dict.fromkeys(str(value(general,c) or '').strip() for c in ('AB10','AB11') if value(general,c)))
     book.close()
     return data
 
@@ -229,6 +233,11 @@ def branded_workbook(item,print_only=False):
 
 def word(item,folder,cover=False):
     data=report_data(item)
+    if item['company_code']=='MCI-CR':
+        from services.draft_mci_word import render
+        target=folder/('presentation.docx' if cover else 'report.docx')
+        target.write_bytes(render(data,'cover' if cover else 'report'))
+        return target
     # Retain the official cover background; apply company identity after generation.
     data['company_code']='MSL-CR'
     real=data['draft_report_number']; temporary=real+'-'+uuid.uuid4().hex
@@ -291,6 +300,9 @@ def word(item,folder,cover=False):
 
 def build(item,format):
     if format=='excel':return branded_workbook(item)
+    if format=='word' and item['company_code']=='MCI-CR':
+        from services.draft_mci_word import render
+        return render(report_data(item))
     with tempfile.TemporaryDirectory(prefix='draft_web_export_') as tmp:
         folder=Path(tmp)
         if format=='word':return word(item,folder).read_bytes()
