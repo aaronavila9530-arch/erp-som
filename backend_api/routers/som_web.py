@@ -1613,6 +1613,8 @@ def som_web_home() -> HTMLResponse:
     const visibleServiceColumns = () => SERVICE_COLUMNS.filter(col => !SERVICE_HIDDEN_COLUMNS.has(col));
     let serviceEditBaseline = null;
     let serviceCreditApprovalCache = null;
+    let serviceSaveBusy = false;
+    let serviceSavedId = null;
 
     const MASTER_CONFIG = {
       clientes: {
@@ -8719,7 +8721,7 @@ def som_web_home() -> HTMLResponse:
         puerto:serviceFormValue("puerto"),
         operacion:serviceFormValue("operacion"),
         surveyor:names.length > 1 ? names.join(", ") : (names[0] || serviceFormValue("surveyor")),
-        honorarios:String(honorarios || Number(serviceFormValue("honorarios") || 0)),
+        honorarios:String(honorarios),
         costo_operativo:serviceFormValue("costo_operativo") || "0",
         costo_tarjetas:serviceFormValue("costo_tarjetas") || "0",
         fecha_inicio:serviceFormValue("fecha_inicio"),
@@ -8801,11 +8803,23 @@ def som_web_home() -> HTMLResponse:
     function updateSurveyorTotals() {
       const total = readSurveyorLines().reduce((sum, item) => sum + Number(item.honorario || 0), 0);
       const input = $("svcForm_honorarios");
-      if (input) input.value = String(total || "");
+      if (input) {
+        input.value = String(total);
+        input.readOnly = document.querySelectorAll(".surveyor-line").length !== 1;
+        input.title = input.readOnly ? "Total calculado del desglose de surveyors" : "Honorario del surveyor";
+      }
+    }
+    function syncSingleSurveyorAmount() {
+      const lines = [...document.querySelectorAll(".surveyor-line")];
+      if (lines.length === 1) {
+        lines[0].querySelector(".svcSurveyorAmount").value = serviceFormValue("honorarios");
+      }
     }
     function addSurveyorLine(name="", amount="") {
       $("svcSurveyorLines").insertAdjacentHTML("beforeend", surveyorLineHtml(name, amount));
       document.querySelectorAll(".svcSurveyorAmount").forEach(el => el.oninput = updateSurveyorTotals);
+      document.querySelectorAll(".svcSurveyorName").forEach(el => el.onchange = updateSurveyorTotals);
+      updateSurveyorTotals();
     }
     let disposeServiceVoice = null;
     async function openServiceForm(row=null) {
@@ -8818,6 +8832,7 @@ def som_web_home() -> HTMLResponse:
         costo_tarjetas:row?.costo_tarjetas || 0
       } : null;
       serviceCreditApprovalCache = null;
+      serviceSavedId = row?.consec || null;
       const val = key => esc(row?.[key] ?? "");
       const dateVal = key => esc(serviceInputDate(row?.[key]));
       const timeVal = key => esc(serviceInputTime(row?.[key]));
@@ -8842,7 +8857,7 @@ def som_web_home() -> HTMLResponse:
               <label>Hora inicio<input id="svcForm_hora_inicio" type="time" value="${timeVal("hora_inicio")}" required /></label>
               <label>Fecha fin<input id="svcForm_fecha_fin" type="date" value="${dateVal("fecha_fin")}" /></label>
               <label>Hora fin<input id="svcForm_hora_fin" type="time" value="${timeVal("hora_fin")}" /></label>
-              <label>Honorarios<input id="svcForm_honorarios" type="number" step="0.01" value="${val("honorarios")}" /></label>
+              <label>Honorarios<input id="svcForm_honorarios" type="number" min="0" step="0.01" value="${val("honorarios")}" oninput="syncSingleSurveyorAmount()" /></label>
               <label>Costo operativo<input id="svcForm_costo_operativo" type="number" step="0.01" value="${val("costo_operativo")}" /></label>
               <label>Costo tarjetas<input id="svcForm_costo_tarjetas" type="number" step="0.01" value="${val("costo_tarjetas")}" /></label>
               <label>Fecha factura<input id="svcForm_fecha_factura" type="date" value="${dateVal("fecha_factura")}" /></label>
@@ -8855,7 +8870,7 @@ def som_web_home() -> HTMLResponse:
               </div>
             </div>
             <div class="md-actions">
-              <button class="green" onclick="saveService(${editing ? Number(row.consec) : "null"})">Guardar</button>
+              <button id="svcSaveButton" class="green" onclick="saveService(${editing ? Number(row.consec) : "null"})">Guardar</button>
               <button class="secondary" onclick="closeModal()">Cancelar</button>
             </div>
             <div id="svcFormMsg" class="status hidden"></div>
@@ -8865,7 +8880,15 @@ def som_web_home() -> HTMLResponse:
       await loadFormLocation(row || {});
       let savedSurveyors = [];
       if (editing) {
-        const loaded = await getJSON(`/servicios-surveyors/${encodeURIComponent(row.consec)}`).catch(() => ({ data:[] }));
+        let loaded;
+        try {
+          loaded = await getJSON(`/servicios-surveyors/${encodeURIComponent(row.consec)}`);
+        } catch (err) {
+          $("svcSaveButton").disabled = true;
+          $("svcFormMsg").className = "status error";
+          $("svcFormMsg").textContent = "No se pudo cargar el desglose de honorarios. Cierre y vuelva a abrir el servicio para no sobrescribir datos: " + err.message;
+          return;
+        }
         savedSurveyors = rowsList(loaded);
       }
       if (savedSurveyors.length) {
@@ -8909,17 +8932,28 @@ def som_web_home() -> HTMLResponse:
       }
     }
     function closeModal() {
+      if (serviceSaveBusy) return;
       disposeServiceVoice?.(); disposeServiceVoice=null;
       $("svcModal")?.remove();
       serviceEditBaseline = null;
       serviceCreditApprovalCache = null;
+      serviceSavedId = null;
     }
     async function saveService(consec=null) {
+      if (serviceSaveBusy) return;
       const msg = $("svcFormMsg");
+      if (!msg || $("svcSaveButton")?.disabled) return;
+      const controls = [...$("svcModal").querySelectorAll("input, select, textarea, button")].map(el => [el, el.disabled]);
+      serviceSaveBusy = true;
+      controls.forEach(([el]) => el.disabled = true);
       msg.className = "status";
       msg.textContent = "Guardando...";
+      let serviceWritten = false;
       try {
         const payload = servicePayload();
+        const surveyors = readSurveyorLines();
+        if (!surveyors.length) throw new Error("Seleccione al menos un surveyor.");
+        if (surveyors.some(item => !Number.isFinite(item.honorario) || item.honorario < 0)) throw new Error("Los honorarios deben ser numeros mayores o iguales a cero.");
         const required = ["tipo","buque_contenedor","cliente","continente","pais","puerto","operacion","surveyor","fecha_inicio","hora_inicio"];
         const missing = required.filter(k => !payload[k]);
         if (missing.length) throw new Error("Faltan campos obligatorios: " + missing.join(", "));
@@ -8940,19 +8974,34 @@ def som_web_home() -> HTMLResponse:
             };
           }
         }
-        const data = consec
-          ? await sendJSON("PUT", `/servicios/editar/${encodeURIComponent(consec)}`, approvedPayload)
+        const existingId = serviceSavedId || consec;
+        const data = existingId
+          ? await sendJSON("PUT", `/servicios/editar/${encodeURIComponent(existingId)}`, approvedPayload)
           : await postJSON("/servicios/add", approvedPayload);
-        const serviceId = consec || data.consec || data.id;
-        if (serviceId) await sendJSON(consec ? "PUT" : "POST", `/servicios-surveyors/${encodeURIComponent(serviceId)}`, { surveyors:readSurveyorLines() }).catch(() => null);
+        const serviceId = existingId || data.consec || data.id;
+        if (!serviceId) throw new Error("No se recibio el identificador del servicio; verifique la lista antes de reintentar.");
+        serviceSavedId = serviceId;
+        serviceWritten = true;
+        await sendJSON("PUT", `/servicios-surveyors/${encodeURIComponent(serviceId)}`, { surveyors });
         msg.textContent = data.msg || "Servicio guardado.";
+        serviceSaveBusy = false;
         closeModal();
-        await loadServiceMeta();
-        await loadServicios(servicePage);
-        refreshSummary();
+        showServiceMsg("Servicio y honorarios guardados.", false);
+        try {
+          await loadServiceMeta();
+          await loadServicios(servicePage);
+          await refreshSummary();
+        } catch (err) {
+          showServiceMsg("Servicio y honorarios guardados. No se pudo refrescar la lista: " + err.message, true);
+        }
       } catch (err) {
         msg.className = "status error";
-        msg.textContent = err.message;
+        msg.textContent = serviceWritten
+          ? "El servicio se guardo, pero el desglose de honorarios no. Sus datos siguen aqui; reintente Guardar. " + err.message
+          : err.message;
+      } finally {
+        serviceSaveBusy = false;
+        controls.forEach(([el, disabled]) => el.disabled = disabled);
       }
     }
     async function editSelectedService() {
