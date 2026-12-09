@@ -323,11 +323,10 @@ def build(item,format):
         for index,marker in enumerate(('INITIAL SURVEY','FORM "E"','FORM "D1"','FORM "D2"')):
             if marker not in pages[index].extract_text():
                 raise ValueError('La paginacion del certificado no coincide con el formato oficial.')
-            page=pages[index]
+            page=writer.add_page(pages[index])
             if f'Page {index+1} of 4' not in page.extract_text():
                 from reportlab.pdfgen.canvas import Canvas
                 overlay=BytesIO();canvas=Canvas(overlay,pagesize=(float(page.mediabox.width),float(page.mediabox.height)))
                 canvas.setFont('Helvetica',9);canvas.drawRightString(float(page.mediabox.width)-28,12,f'Page {index+1} of 4');canvas.save()
                 page.merge_page(PdfReader(BytesIO(overlay.getvalue())).pages[0])
-            writer.add_page(page)
         output=BytesIO();writer.write(output);return output.getvalue()
