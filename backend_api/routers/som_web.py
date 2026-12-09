@@ -1474,8 +1474,8 @@ def som_web_home() -> HTMLResponse:
   <script src="/informes/logra/assets/logra.js?v=20261019-1"></script>
   <link rel="stylesheet" href="/informes/certificates/assets/certificates.css?v=20261123-bunker-audit-1">
   <script src="/informes/certificates/assets/certificates.js?v=20261123-bunker-audit-1"></script>
-  <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261202-4">
-  <script src="/informes/draft/assets/draft.js?v=20261202-4"></script>
+  <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261209-1">
+  <script src="/informes/draft/assets/draft.js?v=20261209-1"></script>
   <script src="/informes/mci-surveys/editor.js?v=20261116-mci-language-1"></script>
   <link rel="stylesheet" href="/comercial/web/assets/comercial.css?v={asset_version}">
   <script src="/comercial/web/assets/comercial.js?v={asset_version}"></script>

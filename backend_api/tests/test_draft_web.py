@@ -24,6 +24,21 @@ class DraftBoundaryTests(unittest.TestCase):
         self.assertEqual(calc.anchor(book['Draft'],'F8'),'E8')
         book.close()
 
+    def test_additional_tank_formulas_are_row_local(self):
+        book=load_workbook(BytesIO(self.raw))
+        for r in (27,28,29,40,52):
+            book['Deductions'][f'P{r}']=f'=+M{r}*J{r}'
+            book['Deductions'][f'AI{r}']=f'=+AF{r}*AC{r}'
+        raw=BytesIO();book.save(raw)
+        calc.validate_source(raw.getvalue())
+        book.close()
+        book=load_workbook(BytesIO(raw.getvalue()))
+        book['Deductions']['P27']='=M26*J27'
+        raw=BytesIO();book.save(raw)
+        with self.assertRaisesRegex(ValueError,'Deductions!P27'):
+            calc.validate_source(raw.getvalue())
+        book.close()
+
     def test_only_selected_cell_changes(self):
         result=calc.patch_inputs(self.raw,[{'sheet':'Draft','address':'A8','value':'11.62'}])
         book=load_workbook(BytesIO(result));self.assertEqual(book['Draft']['A8'].value,11.62)

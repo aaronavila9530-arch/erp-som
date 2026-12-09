@@ -42,8 +42,11 @@ def validate_source(raw):
     package(raw).close()
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
     baseline=load_workbook(TEMPLATE,data_only=False,keep_links=False)
-    exceptions={('Draft','G18'):'=Deductions!P42',('Deductions','P25'):'=+M25*J25',
-                ('Deductions','P26'):'=+M26*J26'}
+    exceptions={('Draft','G18'):'=Deductions!P42'}
+    # Extra tank rows use the same row-local volume x density calculation.
+    for r in (*range(11,41),*range(47,53)):
+        exceptions['Deductions',f'P{r}']=f'=M{r}*J{r}'
+        exceptions['Deductions',f'AI{r}']=f'=AF{r}*AC{r}'
     def normal(value):return str(value or '').upper().replace('=+','=').replace('$','').replace(' ','')
     if not {'Draft','General','Deductions','E'}.issubset(book.sheetnames):
         raise ValueError('Faltan hojas del formato oficial.')
