@@ -182,6 +182,42 @@ def save(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
         conn.rollback();raise
 
 
+def transient_calculation(rid, body, ctx, conn):
+    with conn.cursor(cursor_factory=RealDictCursor) as c: item=dict(row(c,rid,ctx))
+    if item['revision']!=body.revision:
+        raise HTTPException(409,'El informe cambio. Sus datos permanecen en pantalla; revise la version antes de guardar.')
+    if body.edits:
+        require(ctx,'edit')
+        if item['status']=='Approved':raise HTTPException(409,'No se puede modificar un informe aprobado.')
+    try:
+        from services.draft_web_export import NARRATIVE_FIELDS
+        if set(body.narrative)-set(NARRATIVE_FIELDS):raise ValueError('Campos narrativos no permitidos.')
+        if any(not isinstance(v,str) or len(v)>6000 for v in body.narrative.values()):raise ValueError('Texto invalido.')
+        item['workbook']=calc.recalculate(calc.patch_inputs(bytes(item['workbook']),body.edits),allow_incomplete=True) if body.edits else bytes(item['workbook'])
+        view=calc.inspect(item['workbook'],allow_incomplete=True)
+        item['results']=view['results']
+        item['narrative']={**item['narrative'],**body.narrative}
+        with conn.cursor(cursor_factory=RealDictCursor) as c:
+            if row(c,rid,ctx)['revision']!=body.revision:
+                raise HTTPException(409,'Otro usuario guardo durante el calculo. Sus datos permanecen en pantalla.')
+        return item,view
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@router.post('/{rid}/calculate')
+def calculate(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
+    item,view=transient_calculation(rid,body,ctx,conn)
+    return dict(revision=item['revision'],results=view['results'],workbook_view=view)
+
+
+@router.post('/{rid}/preview')
+def preview(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
+    item,_=transient_calculation(rid,body,ctx,conn)
+    from services.draft_web_export import build
+    return Response(build(item,'excel'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition':f'attachment; filename="{item["report_number"]}_Draft_Preview.xlsx"'})
+
+
 @router.post('/{rid}/status')
 def status(rid:int,body:Status,ctx=Depends(access),conn=Depends(get_db)):
     require(ctx,'approve')

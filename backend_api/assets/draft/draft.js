@@ -24,7 +24,7 @@
     }
     async function json(...args){return (await api(...args)).json();}
     async function run(fn){
-      if(s.busy)return;s.busy=true;error('');root.setAttribute('aria-busy','true');
+      if(s.busy)return;s.cancelCalculation?.();s.busy=true;error('');root.setAttribute('aria-busy','true');
       const controls=[...root.querySelectorAll('button,input,select,textarea')].map(e=>[e,e.disabled]);controls.forEach(([e])=>e.disabled=true);
       try{await fn();}catch(e){if(e.name!=='AbortError')error(e.message);}
       finally{s.busy=false;root.removeAttribute('aria-busy');controls.forEach(([e,d])=>{if(e.isConnected)e.disabled=d;});}
@@ -113,7 +113,39 @@
       root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showPanel(b.dataset.tab));
       showPanel(previousPanel??(layouts?String(sections.findIndex(g=>g.name==='Draft')):'0'));
       $('#draft-form').onsubmit=e=>e.preventDefault();
-      $('#draft-form').oninput=e=>{if(e.target.type==='checkbox'&&e.target.checked)root.querySelectorAll('[data-flag-group]').forEach(input=>{if(input!==e.target&&input.dataset.flagGroup===e.target.dataset.flagGroup)input.checked=false;});s.dirty=true;$('#draft-state').textContent='Cambios sin guardar; resultados anteriores.';};
+      let calculationTimer,calculationSequence=0,calculating=false;
+      s.cancelCalculation=()=>{clearTimeout(calculationTimer);calculationSequence++;};
+      const currentEditor=()=>alive()&&s.record===record;
+      function queueCalculation(delay=600){clearTimeout(calculationTimer);if(editable)calculationTimer=setTimeout(recalculate,delay);}
+      async function recalculate(){
+        if(!currentEditor()||s.busy||!s.dirty||calculating)return;
+        const sequence=calculationSequence;calculating=true;$('#draft-state').textContent='Recalculando...';
+        try{
+          const calculated=await json('/'+record.id+'/calculate','POST',changes());
+          if(!currentEditor()||s.busy||sequence!==calculationSequence)return;
+          const cells=new Map([...root.querySelectorAll('[data-cell]')].map(el=>[el.dataset.cell,el]));
+          for(const layout of Object.values(calculated.workbook_view.layouts||{}))for(const row of layout.rows)for(const cell of row.cells){
+            const el=cells.get(layout.sheet+'!'+cell.address);if(el)el.innerHTML=sheetValue(cell);
+          }
+          for(const table of calculated.workbook_view.deductions||[])for(const row of table.rows)for(const cell of row){
+            root.querySelectorAll('output[title]').forEach(el=>{if(el.title===cell.address)el.textContent=typeof cell.value==='number'?cell.value.toLocaleString('en-US',{maximumFractionDigits:5}):cell.value??'';});
+          }
+          const keys=['initial_net','final_net','survey_figure','bl_figure','difference'];
+          root.querySelectorAll('.draft-results strong').forEach((el,i)=>{el.textContent=amount(calculated.results[keys[i]]);el.title=calculated.results[keys[i]]??'';});
+          error('');$('#draft-state').textContent=calculated.workbook_view.calculation_pending?'Recalculado; faltan datos. Sin guardar.':'Recalculado. Cambios sin guardar.';
+        }catch(e){if(currentEditor()&&sequence===calculationSequence&&e.name!=='AbortError'){error(e.message);$('#draft-state').textContent='No se pudo recalcular. Datos sin guardar.';}}
+        finally{calculating=false;if(currentEditor()&&!s.busy&&sequence!==calculationSequence&&s.dirty)queueCalculation();}
+      }
+      $('#draft-form').oninput=e=>{if(e.target.type==='checkbox'&&e.target.checked)root.querySelectorAll('[data-flag-group]').forEach(input=>{if(input!==e.target&&input.dataset.flagGroup===e.target.dataset.flagGroup)input.checked=false;});s.dirty=true;calculationSequence++;$('#draft-state').textContent='Cambios sin guardar; recalculo pendiente.';if(e.target.dataset.address)queueCalculation();};
+      $('#draft-form').onchange=e=>{if(e.target.dataset.address)queueCalculation(0);};
+      $('#draft-form').onkeydown=e=>{
+        if(e.key!=='Enter'||e.isComposing||!e.target.matches('input[data-address]'))return;
+        e.preventDefault();
+        const inputs=[...root.querySelectorAll('[data-panel]:not([hidden]) input[data-address]:not(:disabled)')].filter(el=>el.getClientRects().length);
+        const column=e.target.dataset.address.replace(/\d/g,''),row=Number(e.target.dataset.address.replace(/\D/g,''));
+        const next=inputs.find(el=>el.dataset.sheet===e.target.dataset.sheet&&el.dataset.address.replace(/\d/g,'')===column&&Number(el.dataset.address.replace(/\D/g,''))>row)||inputs[inputs.indexOf(e.target)+1];
+        e.target.blur();if(next){next.focus();if(next.type==='text')next.select();}queueCalculation(0);
+      };
       $('#draft-back').onclick=()=>{if(canLeave())run(()=>list());};
       function changes(){
         const original=new Map(sections.flatMap(g=>g.cells.map(c=>[g.name+'!'+c.address,c.value])));
@@ -124,6 +156,8 @@
         return {revision:record.revision,edits,narrative};
       }
       if(editable){$('#draft-save').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',changes())));$('#draft-submit').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',{...changes(),submit:true})));}
+      const preview=document.createElement('button');preview.type='button';preview.id='draft-preview';preview.textContent='Previsualizar Excel';$('#draft-format').before(preview);
+      preview.onclick=()=>run(async()=>{const response=await api('/'+record.id+'/preview','POST',changes());const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Preview.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});
       for(const [id,status] of [['draft-approve','Approved'],['draft-reject','Rejected']])if($('#'+id))$('#'+id).onclick=()=>{if(s.dirty){error('Guarde los cambios antes de cambiar el estado.');return;}run(async()=>editor(await json('/'+record.id+'/status','POST',{revision:record.revision,status})));};
       $('#draft-download').onclick=()=>{if(s.dirty){error('Guarde y recalcule antes de exportar.');return;}const format=$('#draft-format').value;run(async()=>{const response=await api('/'+record.id+'/export/'+format);const blob=await response.blob();if(!alive())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Survey.'+(format==='word'?'docx':['source','excel'].includes(format)?'xlsx':'pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});};
     }
