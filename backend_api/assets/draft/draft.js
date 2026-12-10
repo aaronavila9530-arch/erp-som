@@ -74,6 +74,7 @@
       function sheetValue(c){
         if(c.value==null)return '';
         if(c.formula&&typeof c.value==='string'&&c.value.startsWith('#'))return 'Pendiente';
+        if(typeof c.value==='string'&&/^\d{4}-\d{2}-\d{2}T00:00:00$/.test(c.value)){const [y,m,d]=c.value.slice(0,10).split('-');return `${d}/${m}/${y}`;}
         if(typeof c.value!=='number')return esc(options.company==='MCI-CR'?String(c.value).replace(/MSL\s+SURVEYOR/g,'MCI SURVEYOR'):c.value);
         const pattern=(c.format||'General').split(';')[0].replace(/"[^"]*"/g,'');
         const decimals=pattern.match(/\.([0#]+)/);
@@ -116,14 +117,9 @@
       let calculationTimer,calculationSequence=0,calculating=false;
       s.cancelCalculation=()=>{clearTimeout(calculationTimer);calculationSequence++;};
       const currentEditor=()=>alive()&&s.record===record;
-      function queueCalculation(delay=600){clearTimeout(calculationTimer);if(editable)calculationTimer=setTimeout(recalculate,delay);}
-      async function recalculate(){
-        if(!currentEditor()||s.busy||!s.dirty||calculating)return;
-        const sequence=calculationSequence;calculating=true;$('#draft-state').textContent='Recalculando...';
-        try{
-          const calculated=await json('/'+record.id+'/calculate','POST',changes());
-          if(!currentEditor()||s.busy||sequence!==calculationSequence)return;
-          const cells=new Map([...root.querySelectorAll('[data-cell]')].map(el=>[el.dataset.cell,el]));
+      function queueCalculation(delay=150){clearTimeout(calculationTimer);if(editable)calculationTimer=setTimeout(recalculate,delay);}
+      function applyCalculation(calculated){
+          const cells=new Map([...$('#draft-form').querySelectorAll('[data-cell]')].map(el=>[el.dataset.cell,el]));
           for(const layout of Object.values(calculated.workbook_view.layouts||{}))for(const row of layout.rows)for(const cell of row.cells){
             const el=cells.get(layout.sheet+'!'+cell.address);if(el)el.innerHTML=sheetValue(cell);
           }
@@ -133,6 +129,14 @@
           const keys=['initial_net','final_net','survey_figure','bl_figure','difference'];
           root.querySelectorAll('.draft-results strong').forEach((el,i)=>{el.textContent=amount(calculated.results[keys[i]]);el.title=calculated.results[keys[i]]??'';});
           error('');$('#draft-state').textContent=calculated.workbook_view.calculation_pending?'Recalculado; faltan datos. Sin guardar.':'Recalculado. Cambios sin guardar.';
+      }
+      async function recalculate(){
+        if(!currentEditor()||s.busy||!s.dirty||calculating)return;
+        const sequence=calculationSequence;calculating=true;$('#draft-state').textContent='Recalculando...';
+        try{
+          const calculated=await json('/'+record.id+'/calculate','POST',changes());
+          if(!currentEditor()||s.busy||sequence!==calculationSequence)return;
+          applyCalculation(calculated);
         }catch(e){if(currentEditor()&&sequence===calculationSequence&&e.name!=='AbortError'){error(e.message);$('#draft-state').textContent='No se pudo recalcular. Datos sin guardar.';}}
         finally{calculating=false;if(currentEditor()&&!s.busy&&sequence!==calculationSequence&&s.dirty)queueCalculation();}
       }
@@ -156,8 +160,14 @@
         return {revision:record.revision,edits,narrative};
       }
       if(editable){$('#draft-save').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',changes())));$('#draft-submit').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',{...changes(),submit:true})));}
-      const preview=document.createElement('button');preview.type='button';preview.id='draft-preview';preview.textContent='Previsualizar Excel';$('#draft-format').before(preview);
-      preview.onclick=()=>run(async()=>{const response=await api('/'+record.id+'/preview','POST',changes());const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Preview.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});
+      const preview=document.createElement('button');preview.type='button';preview.id='draft-preview';preview.textContent='Previsualizar Draft';$('#draft-format').before(preview);
+      preview.onclick=()=>run(async()=>{
+        const calculated=await json('/'+record.id+'/calculate','POST',changes());if(!currentEditor())return;
+        applyCalculation(calculated);
+        const dialog=document.createElement('dialog');dialog.className='draft-preview-dialog';
+        dialog.innerHTML=`<header class="draft-tools"><strong>${esc(record.report_number)} · ${esc(record.vessel)}</strong><button type="button" aria-label="Cerrar previsualizacion">Cerrar</button></header>${worksheet(calculated.workbook_view.layouts.Draft,new Map(),new Set(),'Draft Survey')}`;
+        root.append(dialog);dialog.querySelector('button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal();
+      });
       for(const [id,status] of [['draft-approve','Approved'],['draft-reject','Rejected']])if($('#'+id))$('#'+id).onclick=()=>{if(s.dirty){error('Guarde los cambios antes de cambiar el estado.');return;}run(async()=>editor(await json('/'+record.id+'/status','POST',{revision:record.revision,status})));};
       $('#draft-download').onclick=()=>{if(s.dirty){error('Guarde y recalcule antes de exportar.');return;}const format=$('#draft-format').value;run(async()=>{const response=await api('/'+record.id+'/export/'+format);const blob=await response.blob();if(!alive())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Survey.'+(format==='word'?'docx':['source','excel'].includes(format)?'xlsx':'pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});};
     }

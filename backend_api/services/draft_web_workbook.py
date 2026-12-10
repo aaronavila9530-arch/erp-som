@@ -448,7 +448,10 @@ def patch_inputs(raw, edits):
             elif sheet=='Deductions' and re.fullmatch(r'(G|Z)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address) and str(value).upper() in ('EMPTY','GAUGE'):
                 value=str(value).upper()
             elif numeric_input(book,sheet,address) and value not in (None,''):
-                try:value=float(Decimal(str(value)))
+                # Manual decimal inputs may use the user's Spanish comma separator.
+                number=str(value).strip()
+                if ',' in number and '.' not in number and number.count(',')==1:number=number.replace(',','.')
+                try:value=float(Decimal(number))
                 except (InvalidOperation,ValueError) as exc:raise ValueError(f'{sheet}!{address}: numero invalido') from exc
                 if not math.isfinite(value):raise ValueError('Numero invalido')
             if sheet not in roots:roots[sheet]=ET.fromstring(z.read(parts[sheet]))

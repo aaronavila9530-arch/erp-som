@@ -1,9 +1,19 @@
 import unittest
+from io import BytesIO
+from openpyxl import Workbook,load_workbook
 from unittest.mock import patch,MagicMock
 from fastapi import HTTPException
 from routers import draft_web as api
 
 class PreviewTests(unittest.TestCase):
+    def test_manual_decimal_and_blank_inputs(self):
+        book=Workbook();book.active.title='Draft';book['Draft']['A8']=11.42
+        output=BytesIO();book.save(output);raw=output.getvalue()
+        for value,expected in [('13,2500',13.25),('13.2500',13.25),('',None),('0',0)]:
+            with patch.object(api.calc,'input_schema',return_value={('Draft','A8'):'Port'}),patch.object(api.calc,'numeric_input',return_value=True):
+                changed=api.calc.patch_inputs(raw,[dict(sheet='Draft',address='A8',value=value)])
+            self.assertEqual(load_workbook(BytesIO(changed))['Draft']['A8'].value,expected)
+
     def setUp(self):
         self.item=dict(id=1,company_code='MCI-CR',report_number='1',revision=2,status='Draft',workbook=b'original',narrative={})
         self.ctx=dict(company='MCI-CR',permissions={'edit':True})

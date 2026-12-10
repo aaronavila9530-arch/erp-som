@@ -35,8 +35,12 @@ const view=JSON.parse(fs.readFileSync(path.join(root,'tmp/draft-web-audit/view.j
  await input.fill('14');release();
  await page.waitForFunction(()=>document.querySelector('[data-cell="Draft!AG34"]').textContent==='14,000.00');
  assert.equal(await input.inputValue(),'14');assert.equal(patches,0);
- await input.fill('15');const downloaded=page.waitForEvent('download');await page.locator('#draft-preview').click();
- assert.equal((await downloaded).suggestedFilename(),'TEST Draft Preview.xlsx');
- assert.equal(previewBody.edits.find(e=>e.address==='A8').value,'15');assert.equal(await input.inputValue(),'15');
+ await input.fill('');
+ await page.waitForFunction(()=>document.querySelector('[data-cell="Draft!AG34"]').textContent==='0.00');
+ await input.fill('15');let downloads=0;page.on('download',()=>downloads++);await page.locator('#draft-preview').click();
+ await page.locator('dialog[open]').waitFor();
+ assert.equal(await page.locator('dialog [data-cell="Draft!AG34"]').textContent(),'15,000.00');
+ assert.equal(downloads,0);assert.equal(await input.inputValue(),'15');
+ await page.locator('dialog button').click();assert.equal(patches,0);
  assert.deepEqual(errors,[]);console.log('PASS Enter, automatic recalculation, stale-response protection, unsaved Excel preview, no implicit saves.');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});
