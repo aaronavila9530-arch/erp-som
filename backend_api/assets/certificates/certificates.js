@@ -47,7 +47,7 @@
     function shell(body) {
       const spec = s.boot.types[s.kind];
       root.innerHTML = `<header class="cert-head"><h2>${options.kind ? esc(spec.title) : 'Certificados'}</h2><span class="cert-meta">${esc(s.boot.company)}</span></header>
-        <nav class="cert-workflows" aria-label="Flujo de informes">${s.boot.permissions.create?`<button type="button" data-mode="create" aria-pressed="${s.mode==='create'}">Crear</button>`:''}<button type="button" data-mode="review" aria-pressed="${s.mode==='review'}">Revisar</button></nav>
+        <nav class="cert-workflows" aria-label="Flujo de informes">${s.boot.permissions.create?`<button type="button" data-mode="create" aria-pressed="${s.mode==='create'}">Crear</button>`:''}<button type="button" data-mode="review" aria-pressed="${s.mode==='review'}">Editar / revisar</button></nav>
         <nav class="cert-types" role="tablist" aria-label="Certificados">${Object.entries(s.boot.types).map(([k,v]) => `<button role="tab" data-kind="${k}" aria-selected="${k===s.kind}">${esc(v.label)}</button>`).join("")}</nav>
         <div id="cert-error" role="alert"></div><h3>${esc(spec.title)}</h3>${body}`;
       if(options.kind) {$(".cert-types").hidden=true;root.querySelector('h3').hidden=true;}
@@ -73,6 +73,7 @@
         ${data.data.map(r=>`<tr><td>${esc(r.report_number)}</td><td>${esc(r.vessel)}</td><td>${esc(r.customer)}</td><td>${esc(dateText(r.date))}</td><td>${esc(statusText(r.status))}</td><td><button data-open="${r.id}">Abrir</button></td></tr>`).join("") || '<tr><td colspan="6">No hay certificados para esta consulta.</td></tr>'}</tbody></table></div>
         <div class="cert-tools"><span class="cert-meta">${data.total} certificados</span><button id="cert-prev" ${s.offset===0?"disabled":""}>Anterior</button><button id="cert-next" ${s.offset+50>=data.total?"disabled":""}>Siguiente</button></div>`);
       $("#cert-search").onsubmit=e=>{e.preventDefault(); const form=new FormData(e.target); s.q=form.get("q"); s.status=form.get("status"); s.offset=0;run(list);};
+      root.querySelectorAll('[data-open]').forEach((b,i)=>{const detail=document.createElement('div');detail.className='report-operation';detail.textContent=data.data[i].operation||s.boot.types[s.kind].title;b.closest('tr').children[1].append(detail);});
       if ($("#cert-new")) $("#cert-new").onclick=()=>run(()=>pickService());
       $("#cert-prev").onclick=()=>{s.offset=Math.max(0,s.offset-50);run(list);};
       $("#cert-next").onclick=()=>{s.offset+=50;run(list);};
@@ -83,7 +84,7 @@
       const data=await api(`/services?q=${encodeURIComponent(q)}&offset=${offset}&kind=${encodeURIComponent(s.kind)}`);
       if(!alive())return;
       shell(`<form id="cert-service-search" class="cert-tools"><input name="q" value="${esc(q)}" placeholder="Informe, buque o cliente" aria-label="Buscar servicio"><button>Buscar servicio</button><button type="button" id="cert-back">Volver</button></form>
-        <div class="cert-scroll"><table><thead><tr><th>Informe</th><th>Buque / contenedor</th><th>Cliente</th><th></th></tr></thead><tbody>${data.data.map((r,i)=>`<tr><td>${esc(r.num_informe)}</td><td>${esc(r.buque_contenedor)}</td><td>${esc(r.cliente)}</td><td><button data-service="${i}">Seleccionar</button></td></tr>`).join("") || '<tr><td colspan="4">No hay servicios.</td></tr>'}</tbody></table></div>
+        <div class="cert-scroll"><table><thead><tr><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto / fecha</th><th></th></tr></thead><tbody>${data.data.map((r,i)=>`<tr><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}<div>${esc(dateText(String(r.fecha_inicio||'').slice(0,10)))}</div></td><td><button data-service="${i}">Crear informe</button></td></tr>`).join("") || '<tr><td colspan="5">No hay servicios de este tipo pendientes de crear.</td></tr>'}</tbody></table></div>
         <div class="cert-tools"><button id="cert-prev" ${!offset?"disabled":""}>Anterior</button><button id="cert-next" ${!data.more?"disabled":""}>Siguiente</button></div>`);
       $("#cert-service-search").onsubmit=e=>{e.preventDefault();run(()=>pickService(new FormData(e.target).get("q")));};
       $("#cert-back").onclick=()=>run(list);

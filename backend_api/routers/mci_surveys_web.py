@@ -73,7 +73,8 @@ def listing(kind: str, q: str = Query('', max_length=150), offset: int = Query(0
     if kind not in ('vessel','condition','cargo','container','logistics','port_captancy','crane'):
         raise HTTPException(422, 'Tipo invalido')
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("""SELECT id,report_number,vessel,requested_by,status,updated_at FROM mci_generic_surveys
+        cur.execute("""SELECT id,report_number,vessel,requested_by,status,updated_at,
+            (SELECT s.operacion FROM servicios s WHERE s.consec=mci_generic_surveys.service_id AND s.company_code=mci_generic_surveys.company_code) AS operation FROM mci_generic_surveys
             WHERE company_code='MCI-CR' AND kind=%s
             AND CONCAT_WS(' ',report_number,vessel,requested_by) ILIKE %s ORDER BY id DESC LIMIT 51 OFFSET %s""",
                     (kind, '%' + q + '%', offset))
@@ -111,6 +112,9 @@ def persist(body, ctx, conn, rid=None):
             service = cur.fetchone()
             if not service:
                 raise HTTPException(404, 'Servicio MCI no encontrado o sin numero de informe.')
+            if not rid:
+                from services.report_selection import require_new
+                require_new(cur,ctx['company'],body.kind,service['num_informe'])
             if body.kind=='crane' and not rid:
                 cur.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('mci_crane:'+service['num_informe'],))
                 cur.execute("SELECT id FROM mci_generic_surveys WHERE company_code='MCI-CR' AND kind='crane' AND report_number=%s",(service['num_informe'],))

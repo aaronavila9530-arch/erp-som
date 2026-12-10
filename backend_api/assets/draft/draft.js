@@ -33,18 +33,23 @@
       if(!alive())return;
       root.innerHTML=`<header class="draft-head"><h2>Draft Survey</h2><span>${esc(options.company)}</span></header><div id="draft-error" role="alert"></div>${body}`;
     }
-    async function list(q=''){
-      const data=await json('?q='+encodeURIComponent(q));if(!alive())return;s.record=null;s.dirty=false;
+    async function list(q='',offset=0){
+      const data=await json('?q='+encodeURIComponent(q)+'&offset='+offset);if(!alive())return;s.record=null;s.dirty=false;
       shell(`<form class="draft-tools" id="draft-search"><input name="q" value="${esc(q)}" aria-label="Buscar informe" placeholder="Informe, buque o cliente"><button>Buscar</button>${s.boot.permissions.create?'<button type="button" id="draft-import">Importar Excel</button>':''}</form><div class="draft-scroll"><table><thead><tr><th>Informe</th><th>Buque</th><th>Cliente</th><th>Estado</th><th>Draft (MT)</th><th></th></tr></thead><tbody>${data.data.map(r=>`<tr><td>${esc(r.report_number)}</td><td>${esc(r.vessel)}</td><td>${esc(r.client)}</td><td>${esc(r.status)}</td><td class="numeric">${amount(r.results.survey_figure)}</td><td><button type="button" data-open="${r.id}">Abrir</button></td></tr>`).join('')||'<tr><td colspan="6">No hay informes web para esta consulta.</td></tr>'}</tbody></table></div>`);
       $('#draft-search').onsubmit=e=>{e.preventDefault();run(()=>list(new FormData(e.target).get('q')));};
+      const paging=document.createElement('div');paging.className='draft-tools';paging.innerHTML=`<button id="draft-list-prev" ${offset?'':'disabled'}>Anterior</button><span>Pagina ${Math.floor(offset/50)+1}</span><button id="draft-list-next" ${data.more?'':'disabled'}>Siguiente</button>`;root.append(paging);
+      $('#draft-list-prev').onclick=()=>run(()=>list(q,Math.max(0,offset-50)));$('#draft-list-next').onclick=()=>run(()=>list(q,offset+50));
+      root.querySelectorAll('[data-open]').forEach((b,i)=>{const detail=document.createElement('div');detail.className='report-operation';detail.textContent=data.data[i].operation||'Draft Survey';b.closest('tr').children[1].append(detail);b.textContent='Editar / revisar';});
       if(s.boot.permissions.create){const create=document.createElement('button');create.type='button';create.id='draft-create';create.textContent='Crear informe';$('#draft-import').before(create);create.onclick=()=>run(()=>pick('',true));}
       if($('#draft-import'))$('#draft-import').onclick=()=>run(()=>pick());
       root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open))));
     }
-    async function pick(q='',creating=false){
-      const data=await json('/services?q='+encodeURIComponent(q));if(!alive())return;
-      shell(`<form id="draft-service-search" class="draft-tools"><input name="q" value="${esc(q)}" placeholder="Buque, cliente o informe" aria-label="Buscar servicio"><button>Buscar servicio</button><button type="button" id="draft-back">Volver</button></form><form id="draft-upload" class="draft-import"><label>Servicio<select name="service_id" required><option value="">Seleccionar</option>${data.data.map(r=>`<option value="${r.consec}">${esc(r.num_informe)} · ${esc(r.buque_contenedor)} · ${esc(r.cliente)}</option>`).join('')}</select></label><label>Draft Survey Excel<input type="file" name="file" accept=".xlsx" required></label><button>Importar y verificar formulas</button></form>`);
+    async function pick(q='',creating=false,offset=0){
+      const data=await json('/services?q='+encodeURIComponent(q)+'&offset='+offset);if(!alive())return;
+      shell(`<nav class="draft-tools"><button type="button" aria-pressed="true">Crear Draft</button><button type="button" id="draft-back">Editar / revisar</button></nav><form id="draft-service-search" class="draft-tools"><input name="q" value="${esc(q)}" placeholder="Buque, cliente, informe o puerto" aria-label="Buscar servicio"><button>Buscar</button></form><form id="draft-upload" class="draft-selection"><div class="draft-scroll"><table><thead><tr><th></th><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto</th><th>Fecha</th></tr></thead><tbody>${data.data.map(r=>`<tr><td><input type="radio" name="service_id" value="${r.consec}" required aria-label="Seleccionar ${esc(r.num_informe)}"></td><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}</td><td>${esc(String(r.fecha_inicio||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="6">No hay servicios Draft pendientes de crear.</td></tr>'}</tbody></table></div><label>Draft Survey Excel<input type="file" name="file" accept=".xlsx" required></label><button ${data.data.length?'':'disabled'}>Importar y verificar formulas</button></form><div class="draft-tools"><button id="draft-prev" ${offset?'':'disabled'}>Anterior</button><span>${data.total??data.data.length} servicios pendientes</span><button id="draft-next" ${data.more?'':'disabled'}>Siguiente</button></div>`);
       $('#draft-back').onclick=()=>run(()=>list());
+      $('#draft-prev').onclick=()=>run(()=>pick(q,creating,Math.max(0,offset-50)));
+      $('#draft-next').onclick=()=>run(()=>pick(q,creating,offset+50));
       if(creating){$('#draft-upload input[type=file]').closest('label').remove();$('#draft-upload button').textContent='Crear borrador';}
       $('#draft-service-search').onsubmit=e=>{e.preventDefault();run(()=>pick(new FormData(e.target).get('q'),creating));};
       $('#draft-upload').onsubmit=e=>{e.preventDefault();const body=new FormData(e.target);run(async()=>editor(await json(creating?'/create':'/import','POST',creating?{service_id:Number(body.get('service_id'))}:body)));};

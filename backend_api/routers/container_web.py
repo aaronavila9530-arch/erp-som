@@ -128,15 +128,9 @@ def bootstrap(ctx=Depends(access)):
 @router.get("/services")
 def services(q: str = Query(default="", max_length=150), offset: int = Query(default=0, ge=0),
              ctx=Depends(access), conn=Depends(get_db)):
+    from services.report_selection import available
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("""SELECT num_informe,cliente,buque_contenedor,puerto,contacto,detalle,fecha_inicio
-            FROM servicios WHERE COALESCE(NULLIF(TRIM(company_code),''),'MSL-CR')=%s
-            AND NULLIF(TRIM(num_informe),'') IS NOT NULL
-            AND (%s='' OR CONCAT_WS(' ',num_informe,cliente,buque_contenedor) ILIKE %s)
-            ORDER BY fecha_inicio DESC NULLS LAST, num_informe LIMIT 51 OFFSET %s""",
-            (ctx["company"], q, "%" + q + "%", offset))
-        rows = cur.fetchall()
-    return {"data": rows[:50], "more": len(rows) > 50}
+        return available(cur,ctx['company'],'container',q,offset)
 
 
 @router.get("")
@@ -184,6 +178,8 @@ def create(body: SaveInput, ctx=Depends(access), conn=Depends(get_db)):
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             linked_service(cur, values.get("linked_report_number"), ctx)
+            from services.report_selection import require_new
+            require_new(cur,ctx['company'],'container',values.get('linked_report_number'))
             cur.execute("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
                 WHERE table_schema='public' AND table_name='container_reports'
                 AND column_name='company_code') AS present""")

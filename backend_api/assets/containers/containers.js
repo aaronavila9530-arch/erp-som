@@ -180,7 +180,7 @@
           const target = dialog.querySelector('.cw-service-results'); if (!append) target.replaceChildren();
           for (const s of result.data) {
             const button = document.createElement('button'); button.type = 'button';
-            button.innerHTML = `<strong>${esc(s.num_informe)}</strong><span>${esc(s.cliente)}</span><span>${esc(s.buque_contenedor)} | ${esc(s.puerto)}</span>`;
+            button.innerHTML = `<strong>${esc(s.buque_contenedor)} | ${esc(s.num_informe)}</strong><span>${esc(s.operacion)}</span><span>${esc(s.cliente)}</span><span>${esc(s.puerto)} | ${esc(String(s.fecha_inicio||'').slice(0,10))}</span>`;
             button.onclick = () => { dialog.close(); editor({data:{linked_report_number:s.num_informe,inspection_place:s.puerto || '',contact_person:s.contacto || '',on_behalf_of:s.cliente || '',status:'draft'}}); dirty = true; };
             target.append(button);
           }

@@ -63,20 +63,20 @@ def bootstrap(ctx=Depends(access),conn=Depends(get_db)):
 
 
 @router.get('/services')
-def services(q:str=Query('',max_length=150),ctx=Depends(access),conn=Depends(get_db)):
+def services(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(access),conn=Depends(get_db)):
+    from services.report_selection import available
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute('''SELECT consec,num_informe,buque_contenedor,cliente,puerto,pais FROM servicios
-            WHERE company_code=%s AND tipo='Buque' AND NULLIF(TRIM(num_informe),'') IS NOT NULL
-            AND CONCAT_WS(' ',num_informe,buque_contenedor,cliente) ILIKE %s ORDER BY consec DESC LIMIT 60''',(ctx['company'],'%'+q+'%'))
-        return dict(data=c.fetchall())
+        return available(c,ctx['company'],'draft',q,offset)
 
 
 @router.get('')
-def listing(q:str=Query('',max_length=150),ctx=Depends(access),conn=Depends(get_db)):
+def listing(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(access),conn=Depends(get_db)):
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute('''SELECT id,report_number,vessel,client,status,revision,updated_at,results FROM draft_web_reports
-            WHERE company_code=%s AND CONCAT_WS(' ',report_number,vessel,client) ILIKE %s ORDER BY id DESC LIMIT 100''',(ctx['company'],'%'+q+'%'))
-        return dict(data=c.fetchall())
+        c.execute('''SELECT id,report_number,vessel,client,status,revision,updated_at,results,
+            (SELECT s.operacion FROM servicios s WHERE s.consec=draft_web_reports.service_id AND s.company_code=draft_web_reports.company_code) AS operation FROM draft_web_reports
+            WHERE company_code=%s AND CONCAT_WS(' ',report_number,vessel,client) ILIKE %s ORDER BY id DESC LIMIT 51 OFFSET %s''',(ctx['company'],'%'+q+'%',offset))
+        rows=c.fetchall()
+        return dict(data=rows[:50],more=len(rows)>50)
 
 
 @router.post('/create')
@@ -87,6 +87,8 @@ def create_report(body:Create,ctx=Depends(access),conn=Depends(get_db)):
             c.execute("SELECT * FROM servicios WHERE consec=%s AND company_code=%s AND tipo='Buque'",(body.service_id,ctx['company']))
             service=c.fetchone()
             if not service or not str(service.get('num_informe') or '').strip():raise HTTPException(404,'Servicio no encontrado en esta empresa.')
+            from services.report_selection import require_new
+            require_new(c,ctx['company'],'draft',service['num_informe'])
             c.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('draft_web:'+ctx['company']+':'+service['num_informe'],))
             c.execute('SELECT id FROM draft_web_reports WHERE company_code=%s AND report_number=%s',(ctx['company'],service['num_informe']))
             if c.fetchone():raise HTTPException(409,'Ya existe este informe. Abralo desde la lista para continuar.')
@@ -122,6 +124,8 @@ def import_report(service_id:int=Form(...),file:UploadFile=File(...),ctx=Depends
             c.execute("SELECT * FROM servicios WHERE consec=%s AND company_code=%s AND tipo='Buque'",(service_id,ctx['company']))
             service=c.fetchone()
             if not service or not service.get('num_informe'):raise HTTPException(404,'Servicio no encontrado.')
+            from services.report_selection import require_new
+            require_new(c,ctx['company'],'draft',service['num_informe'])
             def norm(s):return ''.join(x for x in str(s).upper().replace('M/V','').removeprefix('MV') if x.isalnum())
             if norm(view['vessel'])!=norm(service['buque_contenedor']):raise ValueError('El buque del Excel no coincide con el servicio.')
             if view['report_number'].strip() and view['report_number'].strip()!=service['num_informe']:raise ValueError('El numero de informe del Excel no coincide con el servicio.')

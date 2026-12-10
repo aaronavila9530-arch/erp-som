@@ -32,6 +32,8 @@
       if(opts.kind==='logistics')$('h2').textContent='Logistics Supervision';
       if(opts.kind==='port_captancy')$('h2').textContent='Port Captancy';
       if(opts.kind==='crane')$('h2').textContent='Crane Inspections';
+      if($('[data-create]'))$('[data-create]').textContent='Crear';
+      $('[data-review]').textContent='Editar / revisar';
       if(s.boot && !s.boot.ready){root.querySelectorAll('nav button').forEach(b=>b.disabled=true);return;}
       if($('[data-create]'))$('[data-create]').onclick=()=>{if(canLeave()){s.dirty=false;run(()=>services());}};
       $('[data-review]').onclick=()=>{if(canLeave()){s.dirty=false;run(list);}};
@@ -40,12 +42,13 @@
       const d=await request(`/informes/mci-surveys?kind=${opts.kind}&q=${encodeURIComponent(s.q)}&offset=${s.offset}`);if(!live())return;
       shell('review',`<form class="cert-tools" id="mci-search"><input name="q" aria-label="Search reports" placeholder="Report, vessel or client" value="${esc(s.q)}"><button>Search</button></form><div class="cert-scroll"><table><thead><tr><th>Report</th><th>Vessel</th><th>Client</th><th>Status</th><th></th></tr></thead><tbody>${d.data.map(r=>`<tr><td>${esc(r.report_number)}</td><td>${esc(r.vessel)}</td><td>${esc(r.requested_by)}</td><td>${esc(r.status)}</td><td><button data-open="${r.id}">Review report</button></td></tr>`).join('')||'<tr><td colspan="5">No reports</td></tr>'}</tbody></table></div><button data-prev ${!s.offset?'disabled':''}>Previous</button><button data-next ${!d.more?'disabled':''}>Next</button>`);
       $('#mci-search').onsubmit=e=>{e.preventDefault();s.q=new FormData(e.target).get('q');s.offset=0;run(list);};
+      root.querySelectorAll('[data-open]').forEach((b,i)=>{const detail=document.createElement('div');detail.className='report-operation';detail.textContent=d.data[i].operation||$('h2').textContent;b.closest('tr').children[1].append(detail);b.textContent='Editar / revisar';});
       $('[data-prev]').onclick=()=>{s.offset=Math.max(0,s.offset-50);run(list);};$('[data-next]').onclick=()=>{s.offset+=50;run(list);};
       root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>run(async()=>editor(await request('/informes/mci-surveys/'+b.dataset.open))));
     }
     async function services(q='',offset=0){
       const d=await request(`/informes/certificates/services?q=${encodeURIComponent(q)}&offset=${offset}&kind=${encodeURIComponent(opts.kind)}`);if(!live())return;
-      shell('create',`<form class="cert-tools" id="mci-service-search"><input name="q" placeholder="Search services" aria-label="Search services" value="${esc(q)}"><button>Search</button></form><div class="cert-scroll"><table><tbody>${d.data.map((r,i)=>`<tr><td>${esc(r.num_informe)}</td><td>${esc(r.buque_contenedor)}</td><td>${esc(r.cliente)}</td><td><button data-service="${i}">Create report</button></td></tr>`).join('')||'<tr><td>No services</td></tr>'}</tbody></table></div><button data-prev ${!offset?'disabled':''}>Previous</button><button data-next ${!d.more?'disabled':''}>Next</button>`);
+      shell('create',`<form class="cert-tools" id="mci-service-search"><input name="q" placeholder="Buque, cliente, informe o puerto" aria-label="Buscar servicios" value="${esc(q)}"><button>Buscar</button></form><div class="cert-scroll"><table><thead><tr><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto / fecha</th><th></th></tr></thead><tbody>${d.data.map((r,i)=>`<tr><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}<div>${esc(String(r.fecha_inicio||'').slice(0,10))}</div></td><td><button data-service="${i}">Crear informe</button></td></tr>`).join('')||'<tr><td colspan="5">No hay servicios de este tipo pendientes de crear.</td></tr>'}</tbody></table></div><button data-prev ${!offset?'disabled':''}>Anterior</button><button data-next ${!d.more?'disabled':''}>Siguiente</button>`);
       $('#mci-service-search').onsubmit=e=>{e.preventDefault();run(()=>services(new FormData(e.target).get('q')));};
       $('[data-prev]').onclick=()=>run(()=>services(q,Math.max(0,offset-50)));$('[data-next]').onclick=()=>run(()=>services(q,offset+50));
       root.querySelectorAll('[data-service]').forEach(b=>b.onclick=()=>{const v=d.data[+b.dataset.service];editor({data:{service_id:v.consec,kind:opts.kind,report_number:v.num_informe,vessel:v.buque_contenedor,requested_by:v.cliente,location:[v.puerto,v.pais].map(x=>String(x||'').trim()).filter(Boolean).join(', '),content:{hierarchy_version:2,report_status:'Draft',sections:{}}}});s.dirty=true;});

@@ -38,7 +38,7 @@ def source(spec):
     return f"""FROM {spec['table']} c JOIN LATERAL (
         SELECT MIN(COALESCE(NULLIF(TRIM(company_code),''),'MSL-CR')) AS company,
         COUNT(DISTINCT COALESCE(NULLIF(TRIM(company_code),''),'MSL-CR')) AS companies,
-        MIN(cliente) AS customer
+        MIN(cliente) AS customer,STRING_AGG(DISTINCT operacion,' / ') AS operation
         FROM servicios WHERE num_informe=c.{spec['number']}
     ) s ON s.companies=1 WHERE s.company=%s"""
 
@@ -228,16 +228,9 @@ def port_captancy_assist(body: GrainAssistInput, ctx=Depends(assist_access)):
 @router.get("/services")
 def services(q: str = Query("", max_length=150), offset: int = Query(0, ge=0),
              ctx=Depends(access), conn=Depends(get_db), kind: str = ''):
+    from services.report_selection import available
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("""SELECT consec,num_informe,cliente,buque_contenedor,continente,pais,puerto,operacion,fecha_inicio
-            FROM servicios WHERE COALESCE(NULLIF(TRIM(company_code),''),'MSL-CR')=%s
-            AND NULLIF(TRIM(num_informe),'') IS NOT NULL
-            AND (%s NOT IN ('logistics','port_captancy','crane','bunker') OR tipo='Buque')
-            AND (%s='' OR CONCAT_WS(' ',num_informe,cliente,buque_contenedor) ILIKE %s)
-            ORDER BY fecha_inicio DESC NULLS LAST,num_informe LIMIT 51 OFFSET %s""",
-            (ctx["company"], kind, q, "%" + q + "%", offset))
-        rows = cur.fetchall()
-    return {"data": rows[:50], "more": len(rows) > 50}
+        return available(cur,ctx['company'],kind,q,offset)
 
 
 @router.get("/{kind}")
@@ -252,7 +245,7 @@ def listing(kind: str, q: str = Query("", max_length=150), status: str = Query("
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("SELECT COUNT(*) AS total " + where, params)
         total = cur.fetchone()["total"]
-        cur.execute(f"SELECT c.id,c.{spec['number']} AS report_number,c.{vessel} AS vessel,c.status,c.{date} AS date,s.customer "
+        cur.execute(f"SELECT c.id,c.{spec['number']} AS report_number,c.{vessel} AS vessel,c.status,c.{date} AS date,s.customer,s.operation "
                     + where + " ORDER BY c.id DESC LIMIT 50 OFFSET %s", (*params, offset))
         rows = cur.fetchall()
     return {"data": rows, "total": total}
@@ -284,6 +277,8 @@ def create(kind: str, body: SaveInput, ctx=Depends(access), conn=Depends(get_db)
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             linked_service(cur, values.get(spec["number"]), ctx)
+            from services.report_selection import require_new
+            require_new(cur,ctx['company'],kind,values.get(spec['number']))
             if kind == 'bunker':
                 bunker_identity(cur,values,ctx)
                 cur.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('bunker:'+values['bunker_cert_no'],))
