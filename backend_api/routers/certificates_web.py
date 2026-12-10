@@ -227,10 +227,10 @@ def port_captancy_assist(body: GrainAssistInput, ctx=Depends(assist_access)):
 
 @router.get("/services")
 def services(q: str = Query("", max_length=150), offset: int = Query(0, ge=0),
-             ctx=Depends(access), conn=Depends(get_db), kind: str = ''):
+             ctx=Depends(access), conn=Depends(get_db), kind: str = '', certificate: str = 'ON_HIRE'):
     from services.report_selection import available
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        return available(cur,ctx['company'],kind,q,offset)
+        return available(cur,ctx['company'],kind,q,offset,certificate)
 
 
 @router.get("/{kind}")
@@ -278,7 +278,7 @@ def create(kind: str, body: SaveInput, ctx=Depends(access), conn=Depends(get_db)
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             linked_service(cur, values.get(spec["number"]), ctx)
             from services.report_selection import require_new
-            require_new(cur,ctx['company'],kind,values.get(spec['number']))
+            require_new(cur,ctx['company'],kind,values.get(spec['number']),values.get('certificate','ON_HIRE'))
             if kind == 'bunker':
                 bunker_identity(cur,values,ctx)
                 cur.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('bunker:'+values['bunker_cert_no'],))

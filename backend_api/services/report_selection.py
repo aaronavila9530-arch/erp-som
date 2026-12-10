@@ -61,7 +61,22 @@ def storage(kind, company):
     return specs[kind]['table'], specs[kind]['number'], None
 
 
-def available(cur, company, kind, q='', offset=0):
+def bunker_types(service):
+    text=normalized(service.get('operacion'))+' '+normalized(service.get('detalle'))
+    types=set()
+    if re.search(r'on[ /-]*hire|off/on',text): types.add('ON_HIRE')
+    if re.search(r'off[ /-]*hire|off/on',text): types.add('OFF_HIRE')
+    if re.search(r'spot|detect',text): types.add('SPOT')
+    return types or {'ON_HIRE','OFF_HIRE','SPOT'}
+
+
+def bunker_filter(certificate):
+    if certificate not in ('ON_HIRE','OFF_HIRE','SPOT'):
+        raise HTTPException(422,'Tipo de Bunker no valido')
+    return " AND REPLACE(REGEXP_REPLACE(UPPER(TRIM(REPLACE(COALESCE(r.certificate,''),'_',' '))),' CERTIFICATE$',''),' ','_')=%s"
+
+
+def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
     table, number, generic_kind = storage(kind, company)
     extra = ' AND r.company_code=%s' if table in ('mci_generic_surveys','draft_web_reports') else ''
     params = [company]
@@ -69,6 +84,9 @@ def available(cur, company, kind, q='', offset=0):
     if generic_kind:
         extra += ' AND r.kind=%s'
         params.append(generic_kind)
+    if kind=='bunker':
+        extra += bunker_filter(certificate)
+        params.append(certificate)
     params.append('%'+q+'%')
     cur.execute(f'''SELECT s.consec,s.num_informe,s.cliente,s.buque_contenedor,s.tipo,
         s.operacion,s.detalle,s.continente,s.pais,s.puerto,s.contacto,s.fecha_inicio
@@ -78,11 +96,12 @@ def available(cur, company, kind, q='', offset=0):
         AND NOT EXISTS(SELECT 1 FROM {table} r WHERE r.{number}=s.num_informe {extra})
         AND CONCAT_WS(' ',s.num_informe,s.cliente,s.buque_contenedor,s.operacion,s.puerto) ILIKE %s
         ORDER BY s.fecha_inicio DESC NULLS LAST,s.consec DESC''', params)
-    rows = [dict(r) for r in cur.fetchall() if matches(r, kind)]
+    rows = [dict(r) for r in cur.fetchall() if matches(r, kind)
+            and (kind!='bunker' or certificate in bunker_types(r))]
     return dict(data=rows[offset:offset+50], more=len(rows)>offset+50, total=len(rows))
 
 
-def require_new(cur, company, kind, report_number):
+def require_new(cur, company, kind, report_number, certificate='ON_HIRE'):
     table, number, generic_kind = storage(kind, company)
     cur.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',
                 ('report_selection:'+company+':'+kind+':'+str(report_number),))
@@ -91,6 +110,8 @@ def require_new(cur, company, kind, report_number):
     services = cur.fetchall()
     if len(services)!=1 or not matches(services[0],kind):
         raise HTTPException(422,'El servicio no corresponde a este tipo de informe. Revise su operacion en Servicios.')
+    if kind=='bunker' and certificate not in bunker_types(services[0]):
+        raise HTTPException(422,'El tipo de Bunker no corresponde a la operacion contratada.')
     where = f'{number}=%s'
     params = [report_number]
     if table in ('mci_generic_surveys','draft_web_reports'):
@@ -99,6 +120,9 @@ def require_new(cur, company, kind, report_number):
     if generic_kind:
         where += ' AND kind=%s'
         params.append(generic_kind)
-    cur.execute(f'SELECT id FROM {table} WHERE {where} LIMIT 1',params)
+    if kind=='bunker':
+        where += bunker_filter(certificate)
+        params.append(certificate)
+    cur.execute(f'SELECT id FROM {table} r WHERE {where} LIMIT 1',params)
     if cur.fetchone():
         raise HTTPException(409,'Ya existe este informe. Abralo en Editar / revisar.')

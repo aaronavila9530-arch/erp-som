@@ -81,12 +81,14 @@
     }
     async function pickService(q="",offset=0) {
       s.mode='create';
-      const data=await api(`/services?q=${encodeURIComponent(q)}&offset=${offset}&kind=${encodeURIComponent(s.kind)}`);
+      s.bunkerType ||= 'ON_HIRE';
+      const data=await api(`/services?q=${encodeURIComponent(q)}&offset=${offset}&kind=${encodeURIComponent(s.kind)}&certificate=${encodeURIComponent(s.bunkerType)}`);
       if(!alive())return;
       shell(`<form id="cert-service-search" class="cert-tools"><input name="q" value="${esc(q)}" placeholder="Informe, buque o cliente" aria-label="Buscar servicio"><button>Buscar servicio</button><button type="button" id="cert-back">Volver</button></form>
         <div class="cert-scroll"><table><thead><tr><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto / fecha</th><th></th></tr></thead><tbody>${data.data.map((r,i)=>`<tr><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}<div>${esc(dateText(String(r.fecha_inicio||'').slice(0,10)))}</div></td><td><button data-service="${i}">Crear informe</button></td></tr>`).join("") || '<tr><td colspan="5">No hay servicios de este tipo pendientes de crear.</td></tr>'}</tbody></table></div>
         <div class="cert-tools"><button id="cert-prev" ${!offset?"disabled":""}>Anterior</button><button id="cert-next" ${!data.more?"disabled":""}>Siguiente</button></div>`);
       $("#cert-service-search").onsubmit=e=>{e.preventDefault();run(()=>pickService(new FormData(e.target).get("q")));};
+      if(s.kind==='bunker'){const select=document.createElement('select');select.setAttribute('aria-label','Tipo de Bunker');select.innerHTML=['ON_HIRE','OFF_HIRE','SPOT'].map(v=>`<option value="${v}" ${v===s.bunkerType?'selected':''}>${v.replace('_',' ')}${v==='SPOT'?' / Detective':''}</option>`).join('');$('#cert-service-search').prepend(select);select.onchange=()=>{s.bunkerType=select.value;run(()=>pickService(q));};}
       $("#cert-back").onclick=()=>run(list);
       $("#cert-prev").onclick=()=>run(()=>pickService(q,Math.max(0,offset-50)));
       $("#cert-next").onclick=()=>run(()=>pickService(q,offset+50));
@@ -94,7 +96,7 @@
         const service=data.data[Number(b.dataset.service)], spec=s.boot.types[s.kind];
         const fields={[spec.number]:service.num_informe,port:service.puerto,country:service.pais,customer:service.cliente};
         if(s.kind==='crane'){fields.client=service.cliente;delete fields.customer;}
-        if(s.kind==='bunker'){fields.client=service.cliente;fields.ship_name=service.buque_contenedor;fields.certificate='ON_HIRE';delete fields.customer;}
+        if(s.kind==='bunker'){fields.client=service.cliente;fields.ship_name=service.buque_contenedor;fields.certificate=s.bunkerType;delete fields.customer;}
         if(!['lashing','bunker'].includes(s.kind)) fields.vessel=service.buque_contenedor;
         if(s.kind==='logistics') {
           delete fields.vessel;

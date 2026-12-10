@@ -1,6 +1,6 @@
 import unittest
 from fastapi import HTTPException
-from services.report_selection import matches, storage, available, require_new
+from services.report_selection import matches, storage, available, require_new, bunker_types
 
 class Cursor:
     def __init__(self, rows, existing=None): self.rows=rows; self.existing=existing; self.calls=[]
@@ -46,5 +46,13 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as exc:
             require_new(Cursor([dict(operacion='Bunker')]),'MSL-CR','draft','1')
         self.assertEqual(exc.exception.status_code,422)
+
+    def test_bunker_variants(self):
+        self.assertEqual(bunker_types(dict(operacion='Off/On Hire')),{'ON_HIRE','OFF_HIRE'})
+        self.assertEqual(bunker_types(dict(operacion='SPOT Detective Bunker')),{'SPOT'})
+        c=Cursor([dict(operacion='OFF HIRE BUNKER',tipo='Buque')])
+        self.assertEqual(available(c,'MCI-CR','bunker')['total'],0)
+        self.assertEqual(available(c,'MCI-CR','bunker',certificate='OFF_HIRE')['total'],1)
+        self.assertIn('OFF_HIRE',c.calls[-1][1])
 
 if __name__=='__main__': unittest.main()
