@@ -9,6 +9,7 @@ ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y \
     libreoffice-calc \
     libreoffice-writer \
+    python3-uno \
     fonts-dejavu \
     fonts-liberation \
     fonts-freefont-ttf \

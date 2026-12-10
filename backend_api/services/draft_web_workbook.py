@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 from functools import lru_cache
+from copy import deepcopy
 from lxml import etree as ET
 
 from openpyxl import load_workbook
@@ -318,6 +319,7 @@ def active_formula_cells(sheet):
         yield cell
 
 
+@lru_cache(maxsize=8)
 def inspect(raw,allow_incomplete=False):
     package(raw).close()
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
@@ -416,14 +418,22 @@ def sheet_layout(sheet,value_at,area,editable=()):
     return dict(sheet=sheet.title,columns=[get_column_letter(c) for c in range(left,right+1)],widths=widths,rows=rows)
 
 
-def patch_inputs(raw, edits):
+@lru_cache(maxsize=8)
+def input_metadata(raw):
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
-    allowed=input_schema(book)
+    allowed={key:dict(value=book[key[0]][key[1]].value,is_date=book[key[0]][key[1]].is_date,
+                     numeric=numeric_input(book,*key)) for key in input_schema(book)}
+    epoch=book.epoch;book.close()
+    return allowed,epoch
+
+
+def patch_inputs(raw, edits):
+    allowed,epoch=input_metadata(raw)
     proposed={(e.get('sheet'),e.get('address')):e.get('value') for e in edits}
     for sheet,groups in FLAG_GROUPS.items():
         for group in groups:
             if not any((sheet,a) in proposed for a in group):continue
-            if sum(str(proposed.get((sheet,a),book[sheet][a].value) or '').upper()=='X' for a in group)>1:
+            if sum(str(proposed.get((sheet,a),allowed.get((sheet,a),{}).get('value')) or '').upper()=='X' for a in group)>1:
                 raise ValueError('Seleccione una sola opcion en '+sheet+' '+group[0])
     changes={}
     with package(raw) as z:
@@ -442,12 +452,12 @@ def patch_inputs(raw, edits):
                 raise ValueError('El dato debe ser un valor, no una formula.')
             if isinstance(value,(dict,list,bool)) or isinstance(value,float) and not math.isfinite(value):
                 raise ValueError('Valor de celda invalido.')
-            old=book[sheet][address]
-            if (old.is_date or date_kind(sheet,address)) and value not in (None,''):
-                value=to_excel(datetime.fromisoformat(str(value)) if '-' in str(value) else time.fromisoformat(str(value)),book.epoch)
+            old=allowed[sheet,address]
+            if (old['is_date'] or date_kind(sheet,address)) and value not in (None,''):
+                value=to_excel(datetime.fromisoformat(str(value)) if '-' in str(value) else time.fromisoformat(str(value)),epoch)
             elif sheet=='Deductions' and re.fullmatch(r'(G|Z)(1[1-9]|[23][0-9]|40|4[7-9]|5[0-2])',address) and str(value).upper() in ('EMPTY','GAUGE'):
                 value=str(value).upper()
-            elif numeric_input(book,sheet,address) and value not in (None,''):
+            elif old['numeric'] and value not in (None,''):
                 # Manual decimal inputs may use the user's Spanish comma separator.
                 number=str(value).strip()
                 if ',' in number and '.' not in number and number.count(',')==1:number=number.replace(',','.')
@@ -476,10 +486,42 @@ def patch_inputs(raw, edits):
                     cell.set('t','inlineStr')
                     ET.SubElement(ET.SubElement(cell,f'{{{NS}}}is'),f'{{{NS}}}t').text=str(value)
         for sheet,root in roots.items():changes[parts[sheet]]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
-    book.close()
     return rewrite(raw,changes)
 
 
+def read_values(raw):
+    # Streaming avoids reconstructing thousands of merged-cell borders.
+    book=load_workbook(BytesIO(raw),data_only=True,read_only=True,keep_links=False)
+    values={(s.title,c.coordinate):(c.data_type,c.value) for s in book for row in s for c in row if c.value is not None}
+    epoch=book.epoch;book.close()
+    return values,epoch
+
+
+def refresh_view(baseline,raw):
+    view=deepcopy(baseline);values,_=read_values(raw)
+    def value(sheet,address):return values.get((sheet,address),(None,None))[1]
+    for group in view['sections']:
+        for cell in group['cells']:
+            v=value(group['name'],cell['address'])
+            if isinstance(v,datetime):v=v.date().isoformat()
+            elif isinstance(v,(date,time)):v=v.isoformat()
+            cell['value']=v
+    for layout in view['layouts'].values():
+        for row in layout['rows']:
+            for cell in row['cells']:
+                v=value(layout['sheet'],cell['address'])
+                cell['value']=v.isoformat() if isinstance(v,(datetime,date,time)) else v
+    for table in view['deductions']:
+        for row in table['rows']:
+            for cell in row:cell['value']=value('Deductions',cell['address'])
+    results={k:value('Draft',a) for k,a in RESULTS.items()}
+    errors=[f'{s}!{a}: {v}' for (s,a),(_,v) in formula_values(raw).items() if isinstance(v,str) and v.startswith(('#DIV/0!','#VALUE!','#REF!','#N/A','#NAME?','#NUM!','#NULL!'))]
+    pending=bool(errors) or any(type(v) not in (int,float) or not math.isfinite(v) for v in results.values())
+    view.update(results={k:None for k in RESULTS} if pending else results,calculation_pending=pending,calculation_errors=errors[:30])
+    return view
+
+
+@lru_cache(maxsize=8)
 def recalculate(raw,allow_incomplete=False):
     binary=os.environ.get('LIBREOFFICE_PATH') or shutil.which('soffice') or shutil.which('libreoffice')
     if not binary:raise RuntimeError('LibreOffice no disponible; no se emitira un calculo sin verificar.')
@@ -500,30 +542,30 @@ def recalculate(raw,allow_incomplete=False):
             dirty['xl/workbook.xml']=ET.tostring(workbook,encoding='utf-8',xml_declaration=True)
         source.write_bytes(rewrite(raw,dirty))
         dest=folder/'calculated';dest.mkdir()
-        profile=office_profile(folder/'profile','es-CR')
-        subprocess.run([binary,'-env:UserInstallation='+profile,'--headless','--convert-to','xlsx','--outdir',str(dest),str(source)],
-                       check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                       creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        from services.draft_calc_runtime import convert
+        if not convert(binary,source,dest/'input.xlsx'):
+            profile=office_profile(folder/'profile','es-CR')
+            subprocess.run([binary,'-env:UserInstallation='+profile,'--headless','--convert-to','xlsx','--outdir',str(dest),str(source)],
+                           check=True,timeout=120,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         calculated=(dest/'input.xlsx').read_bytes()
-    values=load_workbook(BytesIO(calculated),data_only=True,keep_links=False)
+    values,epoch=read_values(calculated)
     changed={}
     with package(raw) as z:
         for name,part in sheet_parts(z).items():
             root=ET.fromstring(z.read(part))
             for cell in active_formula_cells(root):
-                cached=values[name][cell.attrib['r']]
-                if cached.data_type=='e' and not allow_incomplete:raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {cached.value}')
+                kind,val=values.get((name,cell.attrib['r']),(None,None))
+                if kind=='e' and not allow_incomplete:raise ValueError(f'Error de calculo: {name}!{cell.attrib["r"]}: {val}')
                 for tag in ('v','is'):
                     old=cell.find(f'{{{NS}}}{tag}')
                     if old is not None:cell.remove(old)
-                val=cached.value
                 cell.attrib.pop('t',None)
-                if isinstance(val,(datetime,date,time)):val=to_excel(val,values.epoch)
+                if isinstance(val,(datetime,date,time)):val=to_excel(val,epoch)
                 if isinstance(val,bool):cell.set('t','b');val=int(val)
-                elif isinstance(val,str):cell.set('t','e' if cached.data_type=='e' else 'str')
+                elif isinstance(val,str):cell.set('t','e' if kind=='e' else 'str')
                 ET.SubElement(cell,f'{{{NS}}}v').text='' if val is None else str(val)
             changed[part]=ET.tostring(root,encoding='utf-8',xml_declaration=True)
-    values.close()
     return rewrite(raw,changed)
 
 

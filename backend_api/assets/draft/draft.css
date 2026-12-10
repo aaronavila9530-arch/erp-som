@@ -10,11 +10,7 @@
 .som-draft #draft-create,.som-draft #draft-upload button{background:#087b78;color:#fff;border-color:#087b78}
 .som-draft .draft-sheet{font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.35}
 .som-draft .draft-sheet input{font-weight:400;min-height:31px}
-.som-draft .draft-preview-dialog{width:96vw;max-width:1800px;max-height:94vh;box-sizing:border-box;border:1px solid #8a999f;border-radius:4px;padding:16px;background:white;color:#142b38}
-.som-draft .draft-preview-dialog::backdrop{background:rgb(0 0 0 / 45%)}
-.som-draft .draft-preview-dialog .draft-tools{justify-content:space-between}
-.som-draft .draft-preview-dialog .draft-sheet-scroll{max-height:80vh;overflow:auto}
-.som-draft .draft-preview-dialog .draft-sheet{min-width:1120px;font-size:12px}
+.som-draft #draft-excel-link{color:#075e60;text-decoration:underline;padding:8px}
 .som-draft .draft-sheet td>span{padding:4px}
 .som-draft .draft-selection{display:grid;gap:14px;margin:12px 0}.som-draft .draft-selection input[type=radio]{width:18px;min-height:18px;accent-color:#087b78}.som-draft .draft-selection table{min-width:780px}.som-draft .draft-selection tr:has(input:checked){background:#e9f5f1}.som-draft .draft-selection label{max-width:480px}.som-draft .draft-selection>button{justify-self:start;background:#087b78;color:white}.som-draft .draft-selection td{vertical-align:top}.som-draft .draft-selection td div{font-size:12px;color:#58666b;margin-top:4px}
 @media(max-width:560px){.som-draft .draft-tabs button{flex:1 1 auto;min-width:max-content;height:auto;min-height:38px;white-space:nowrap}}

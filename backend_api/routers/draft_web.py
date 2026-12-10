@@ -1,5 +1,7 @@
 """Web-only Draft Survey revisions; legacy desktop tables remain read-only."""
 from pathlib import Path
+import hashlib
+import secrets
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse, Response
@@ -10,6 +12,12 @@ from routers.container_web import access, require
 from services import draft_web_workbook as calc
 
 router=APIRouter(prefix='/informes/draft',tags=['Draft Survey Web'])
+
+
+@router.on_event('startup')
+def warm_calculation_engine():
+    from services.draft_calc_runtime import prewarm
+    prewarm()
 
 
 class Save(BaseModel):
@@ -39,7 +47,9 @@ def row(cur,rid,ctx,lock=False):
 
 def public(item,detail=False):
     data={k:v for k,v in item.items() if k not in ('workbook','source_workbook')}
-    if detail:data['workbook_view']=calc.inspect(bytes(item['workbook']),allow_incomplete=True)
+    if detail:
+        data['workbook_view']=calc.inspect(bytes(item['workbook']),allow_incomplete=True)
+        calc.input_metadata(bytes(item['workbook']))
     return data
 
 
@@ -193,8 +203,10 @@ def transient_calculation(rid, body, ctx, conn):
         from services.draft_web_export import NARRATIVE_FIELDS
         if set(body.narrative)-set(NARRATIVE_FIELDS):raise ValueError('Campos narrativos no permitidos.')
         if any(not isinstance(v,str) or len(v)>6000 for v in body.narrative.values()):raise ValueError('Texto invalido.')
-        item['workbook']=calc.recalculate(calc.patch_inputs(bytes(item['workbook']),body.edits),allow_incomplete=True) if body.edits else bytes(item['workbook'])
-        view=calc.inspect(item['workbook'],allow_incomplete=True)
+        original=bytes(item['workbook'])
+        baseline=calc.inspect(original,allow_incomplete=True)
+        item['workbook']=calc.recalculate(calc.patch_inputs(original,body.edits),allow_incomplete=True) if body.edits else original
+        view=calc.refresh_view(baseline,item['workbook']) if body.edits else baseline
         item['results']=view['results']
         item['narrative']={**item['narrative'],**body.narrative}
         with conn.cursor(cursor_factory=RealDictCursor) as c:
@@ -216,6 +228,39 @@ def preview(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
     from services.draft_web_export import build
     return Response(build(item,'excel'),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         headers={'Content-Disposition':f'attachment; filename="{item["report_number"]}_Draft_Preview.xlsx"'})
+
+
+@router.post('/{rid}/open-excel')
+def open_excel(rid:int,body:Save,ctx=Depends(access),conn=Depends(get_db)):
+    item,view=transient_calculation(rid,body,ctx,conn)
+    from services.draft_web_export import excel_preview_workbook
+    workbook=excel_preview_workbook(item)
+    token=secrets.token_urlsafe(32)
+    with conn.cursor() as c:
+        c.execute('DELETE FROM draft_excel_previews WHERE expires_at<=NOW()')
+        c.execute('''DELETE FROM draft_excel_previews WHERE token_hash IN (
+            SELECT token_hash FROM draft_excel_previews WHERE created_by=%s AND company_code=%s
+            ORDER BY expires_at DESC OFFSET 2)''',(ctx['user'],ctx['company']))
+        c.execute('''INSERT INTO draft_excel_previews(token_hash,report_id,company_code,created_by,workbook)
+            VALUES(%s,%s,%s,%s,%s)''',(hashlib.sha256(token.encode()).hexdigest(),rid,ctx['company'],ctx['user'],workbook))
+    conn.commit()
+    return {'path':f'/informes/draft/office-preview/{token}/Draft-{token[:8]}.xlsx','expires_in':600,
+            'workbook_view':view,'results':view['results']}
+
+
+@router.api_route('/office-preview/{token}/{filename}',methods=['GET','HEAD'])
+def office_preview(token:str,filename:str,conn=Depends(get_db)):
+    # Excel cannot forward the browser's auth headers. This short-lived bearer
+    # grants read-only access to one authorized snapshot, never the reports API.
+    if len(token)!=43 or filename!=f'Draft-{token[:8]}.xlsx':raise HTTPException(404,'Previsualizacion no disponible.')
+    with conn.cursor() as c:
+        c.execute('SELECT workbook FROM draft_excel_previews WHERE token_hash=%s AND expires_at>NOW()',
+                  (hashlib.sha256(token.encode()).hexdigest(),))
+        item=c.fetchone()
+    if not item:raise HTTPException(404,'Previsualizacion vencida. Vuelva a abrirla desde SOM.')
+    return Response(bytes(item[0]),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition':f'inline; filename="{filename}"','Cache-Control':'no-store',
+                             'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'})
 
 
 @router.post('/{rid}/status')

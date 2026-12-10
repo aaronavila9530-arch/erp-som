@@ -17,13 +17,14 @@ const view=JSON.parse(fs.readFileSync(path.join(root,'tmp/draft-web-audit/view.j
    v.workbook_view.layouts.Draft.rows.flatMap(r=>r.cells).find(c=>c.address==='AG34').value=a*1000;
    return route.fulfill({json:v});
   }
-  if(p.endsWith('/preview')){previewBody=req.postDataJSON();return route.fulfill({contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',body:Buffer.from('mock preview')});}
+  if(p.endsWith('/open-excel')){previewBody=req.postDataJSON();return route.fulfill({json:{...item(),path:'/informes/draft/office-preview/'+ 'a'.repeat(43)+'/Draft-aaaaaaaa.xlsx'}});}
   if(req.method()==='PATCH'){patches++;return route.fulfill({json:item()});}
   if(p.endsWith('/1'))return route.fulfill({json:item()});
   if(p.startsWith('/som/logo'))return route.fulfill({body:''});
   return route.fulfill({json:{data:[item()]}});
  });
  await page.goto('http://draft.test/');await page.evaluate(()=>SOMDraft.mount(document.querySelector('#root'),{company:'MCI-CR',headers:()=>({})}));
+ await page.evaluate(()=>document.addEventListener('click',e=>{if(e.target.closest('a')?.href.startsWith('ms-excel:'))e.preventDefault();},true));
  await page.locator('[data-open]').click();const input=page.locator('[data-sheet=Draft][data-address=A8]');
  await input.fill('12');await input.press('Enter');
  await page.waitForFunction(()=>document.activeElement.dataset.address==='A9');
@@ -38,9 +39,11 @@ const view=JSON.parse(fs.readFileSync(path.join(root,'tmp/draft-web-audit/view.j
  await input.fill('');
  await page.waitForFunction(()=>document.querySelector('[data-cell="Draft!AG34"]').textContent==='0.00');
  await input.fill('15');let downloads=0;page.on('download',()=>downloads++);await page.locator('#draft-preview').click();
- await page.locator('dialog[open]').waitFor();
- assert.equal(await page.locator('dialog [data-cell="Draft!AG34"]').textContent(),'15,000.00');
+ await page.locator('#draft-excel-link').waitFor();
+ assert.equal(await page.locator('#draft-excel-link').getAttribute('href'),'ms-excel:ofv|u|http://draft.test/informes/draft/office-preview/'+'a'.repeat(43)+'/Draft-aaaaaaaa.xlsx');
+ assert.equal(previewBody.edits.find(e=>e.address==='A8').value,'15');
+ assert.equal(await page.locator('dialog').count(),0);
  assert.equal(downloads,0);assert.equal(await input.inputValue(),'15');
- await page.locator('dialog button').click();assert.equal(patches,0);
+ assert.equal(patches,0);
  assert.deepEqual(errors,[]);console.log('PASS Enter, automatic recalculation, stale-response protection, unsaved Excel preview, no implicit saves.');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});

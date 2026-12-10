@@ -152,6 +152,22 @@ def report_data(item):
     return data
 
 
+def excel_preview_workbook(item):
+    raw=branded_workbook(item);changes={}
+    with package(raw) as z:
+        book=ET.fromstring(z.read('xl/workbook.xml'))
+        names=[s.get('name') for s in book.find(f'{{{NS}}}sheets')]
+        for view in book.iter(f'{{{NS}}}workbookView'):view.set('activeTab',str(names.index('Draft')))
+        changes['xl/workbook.xml']=ET.tostring(book,encoding='utf-8',xml_declaration=True)
+        for name,part in sheet_parts(z).items():
+            sheet=ET.fromstring(z.read(part))
+            for view in sheet.iter(f'{{{NS}}}sheetView'):
+                view.set('tabSelected','1' if name=='Draft' else '0')
+                if name=='Draft':view.set('topLeftCell','A1')
+            changes[part]=ET.tostring(sheet,encoding='utf-8',xml_declaration=True)
+    return rewrite(raw,changes)
+
+
 def branded_workbook(item,print_only=False):
     raw=bytes(item['workbook']);changes={}
     with package(raw) as z:

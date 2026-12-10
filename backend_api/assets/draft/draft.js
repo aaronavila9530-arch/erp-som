@@ -160,13 +160,15 @@
         return {revision:record.revision,edits,narrative};
       }
       if(editable){$('#draft-save').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',changes())));$('#draft-submit').onclick=()=>run(async()=>editor(await json('/'+record.id,'PATCH',{...changes(),submit:true})));}
-      const preview=document.createElement('button');preview.type='button';preview.id='draft-preview';preview.textContent='Previsualizar Draft';$('#draft-format').before(preview);
+      const preview=document.createElement('button');preview.type='button';preview.id='draft-preview';preview.textContent='Abrir en Excel';$('#draft-format').before(preview);
       preview.onclick=()=>run(async()=>{
-        const calculated=await json('/'+record.id+'/calculate','POST',changes());if(!currentEditor())return;
-        applyCalculation(calculated);
-        const dialog=document.createElement('dialog');dialog.className='draft-preview-dialog';
-        dialog.innerHTML=`<header class="draft-tools"><strong>${esc(record.report_number)} · ${esc(record.vessel)}</strong><button type="button" aria-label="Cerrar previsualizacion">Cerrar</button></header>${worksheet(calculated.workbook_view.layouts.Draft,new Map(),new Set(),'Draft Survey')}`;
-        root.append(dialog);dialog.querySelector('button').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal();
+        const data=await json('/'+record.id+'/open-excel','POST',changes());if(!currentEditor())return;
+        if(!/^\/informes\/draft\/office-preview\/[A-Za-z0-9_-]{43}\/Draft-[A-Za-z0-9_-]{8}\.xlsx$/.test(data.path))throw new Error('Enlace de Excel invalido.');
+        applyCalculation(data);
+        $('#draft-excel-link')?.remove();
+        const link=document.createElement('a');link.id='draft-excel-link';link.textContent='Abrir Excel';
+        link.href='ms-excel:ofv|u|'+location.origin+data.path;link.rel='noreferrer';preview.after(link);link.click();
+        $('#draft-state').textContent='Excel: copia de consulta preparada.';
       });
       for(const [id,status] of [['draft-approve','Approved'],['draft-reject','Rejected']])if($('#'+id))$('#'+id).onclick=()=>{if(s.dirty){error('Guarde los cambios antes de cambiar el estado.');return;}run(async()=>editor(await json('/'+record.id+'/status','POST',{revision:record.revision,status})));};
       $('#draft-download').onclick=()=>{if(s.dirty){error('Guarde y recalcule antes de exportar.');return;}const format=$('#draft-format').value;run(async()=>{const response=await api('/'+record.id+'/export/'+format);const blob=await response.blob();if(!alive())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Survey.'+(format==='word'?'docx':['source','excel'].includes(format)?'xlsx':'pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});};
