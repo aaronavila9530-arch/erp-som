@@ -115,16 +115,22 @@
       showPanel(previousPanel??(layouts?String(sections.findIndex(g=>g.name==='Draft')):'0'));
       $('#draft-form').onsubmit=e=>e.preventDefault();
       let calculationTimer,calculationSequence=0,calculating=false;
+      let localCalculator=null;
+      if(record.calculation_model&&window.SOMDraftCalculator){
+        try{localCalculator=window.SOMDraftCalculator.create(record.calculation_model);}
+        catch(e){console.warn('Draft: using verified server calculation.',e.message);}
+      }
       s.cancelCalculation=()=>{clearTimeout(calculationTimer);calculationSequence++;};
       const currentEditor=()=>alive()&&s.record===record;
-      function queueCalculation(delay=150){clearTimeout(calculationTimer);if(editable)calculationTimer=setTimeout(recalculate,delay);}
+      function queueCalculation(delay=localCalculator?0:150){clearTimeout(calculationTimer);if(editable)calculationTimer=setTimeout(recalculate,delay);}
+      const outputCells=new Map([...$('#draft-form').querySelectorAll('[data-cell]')].map(el=>[el.dataset.cell,el]));
+      const deductionOutputs=new Map([...$('#draft-form').querySelectorAll('output[title]')].map(el=>[el.title,el]));
       function applyCalculation(calculated){
-          const cells=new Map([...$('#draft-form').querySelectorAll('[data-cell]')].map(el=>[el.dataset.cell,el]));
           for(const layout of Object.values(calculated.workbook_view.layouts||{}))for(const row of layout.rows)for(const cell of row.cells){
-            const el=cells.get(layout.sheet+'!'+cell.address);if(el)el.innerHTML=sheetValue(cell);
+            const el=outputCells.get(layout.sheet+'!'+cell.address);if(el){const value=sheetValue(cell);if(el.innerHTML!==value)el.innerHTML=value;}
           }
           for(const table of calculated.workbook_view.deductions||[])for(const row of table.rows)for(const cell of row){
-            root.querySelectorAll('output[title]').forEach(el=>{if(el.title===cell.address)el.textContent=typeof cell.value==='number'?cell.value.toLocaleString('en-US',{maximumFractionDigits:5}):cell.value??'';});
+            const el=deductionOutputs.get(cell.address);if(el){const value=typeof cell.value==='number'?cell.value.toLocaleString('en-US',{maximumFractionDigits:5}):String(cell.value??'');if(el.textContent!==value)el.textContent=value;}
           }
           const keys=['initial_net','final_net','survey_figure','bl_figure','difference'];
           root.querySelectorAll('.draft-results strong').forEach((el,i)=>{el.textContent=amount(calculated.results[keys[i]]);el.title=calculated.results[keys[i]]??'';});
@@ -134,7 +140,8 @@
         if(!currentEditor()||s.busy||!s.dirty||calculating)return;
         const sequence=calculationSequence;calculating=true;$('#draft-state').textContent='Recalculando...';
         try{
-          const calculated=await json('/'+record.id+'/calculate','POST',changes());
+          const body=changes();
+          const calculated=localCalculator?localCalculator.run(body.edits,record.workbook_view):await json('/'+record.id+'/calculate','POST',body);
           if(!currentEditor()||s.busy||sequence!==calculationSequence)return;
           applyCalculation(calculated);
         }catch(e){if(currentEditor()&&sequence===calculationSequence&&e.name!=='AbortError'){error(e.message);$('#draft-state').textContent='No se pudo recalcular. Datos sin guardar.';}}

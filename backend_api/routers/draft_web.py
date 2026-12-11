@@ -50,6 +50,8 @@ def public(item,detail=False):
     if detail:
         data['workbook_view']=calc.inspect(bytes(item['workbook']),allow_incomplete=True)
         calc.input_metadata(bytes(item['workbook']))
+        from services.draft_browser_model import build
+        data['calculation_model']=build(bytes(item['workbook']))
     return data
 
 
@@ -59,7 +61,7 @@ def archive(cur,item,user):
 
 
 @router.get('/assets/{name}')
-def asset(name:Literal['draft.js','draft.css']):
+def asset(name:Literal['draft.js','draft.css','draft-calculator.js']):
     return FileResponse(Path(__file__).resolve().parents[1]/'assets/draft'/name,media_type='text/javascript' if name.endswith('.js') else 'text/css')
 
 

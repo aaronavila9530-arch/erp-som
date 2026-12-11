@@ -1,0 +1,40 @@
+diff --git a/src/RefValue.js b/src/RefValue.js
+index 6c6d7edc182c7de4118946f6ca122afac778f6b5..cde3af765f3ca0da13c85e4f54515461080992ea 100644
+--- a/src/RefValue.js
++++ b/src/RefValue.js
+@@ -40,14 +40,13 @@ module.exports = function RefValue(str_expression, formula) {
+         var cell_full_name = resolved_ref.cell_full_name;
+         var ref_cell = sheet[cell_name];
+         if (!ref_cell) {
+-            return null;
++            return 0;
+         }
+         var formula_ref = formula.formula_ref[cell_full_name];
+         if (formula_ref) {
+             if (formula_ref.status === 'new') {
+                 formula.exec_formula(formula_ref);
+                 if (ref_cell.t === 'e') {
+-                    console.log('ref is an error with new formula', cell_full_name, ref_cell.w);
+                     throw new Error(ref_cell.w);
+                 }
+                 return ref_cell.v;
+@@ -61,7 +60,6 @@ module.exports = function RefValue(str_expression, formula) {
+             }
+             else if (formula_ref.status === 'done') {
+                 if (ref_cell.t === 'e') {
+-                    console.log('ref is an error after formula eval', cell_full_name, ref_cell.w);
+                     throw new Error(ref_cell.w);
+                 }
+                 return ref_cell.v;
+@@ -69,10 +67,9 @@ module.exports = function RefValue(str_expression, formula) {
+         }
+         else {
+             if (ref_cell.t === 'e') {
+-                console.log('ref is an error with no formula', cell_name);
+                 throw new Error(ref_cell.w);
+             }
+-            return ref_cell.v;
++            return ref_cell.v == null || ref_cell.v === '' ? 0 : ref_cell.v;
+         }
+     };
+ };
