@@ -9,7 +9,7 @@
   const icon = name => `<img alt="" width="20" height="20" src="/som/queue-icon/${name}.svg">`;
   let active;
   async function mount(root, api) {
-    const fetch=api.transport||window.fetch.bind(window);
+    const fetch=window.SOMOffline?.transport||api.transport||window.fetch.bind(window);
     active?.destroy();
     root.classList.add('som-logra');
     let boot, current, original, answers = {}, meetings = [], notes = '', seq = 0, dirty = false, busy = false, saving = false, conflict = false, disposed = false;
@@ -39,11 +39,11 @@
     function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
     function cacheKey(){return `som-logra:${api.user}:${current.report.id}`;}
     function cache(){if(!current)return;try{localStorage.setItem(cacheKey(),JSON.stringify({revision:current.revision,answers,meetings,notes,at:Date.now()}));}catch(_){message('No hay espacio para el respaldo local. Guarda o descarga el borrador.',true);}}
-    function changed(){dirty=true;seq++;cache();clearTimeout(saveTimer);if(!conflict&&navigator.onLine)saveTimer=setTimeout(()=>save().catch(fail),2000);}
+    function changed(){dirty=true;seq++;cache();window.SOMOffline?.changed();clearTimeout(saveTimer);if(!conflict&&navigator.onLine&&!window.SOMOffline?.blocked())saveTimer=setTimeout(()=>save().catch(fail),2000);}
     function finishBusy(){busy=false;if(dirty&&!conflict&&!disposed){clearTimeout(saveTimer);saveTimer=setTimeout(()=>save().catch(fail),2000);}}
     function canLeave(){if(busy||saving){message('Espera a que termine la operacion.',true);return false;}return !dirty||confirm('Hay cambios pendientes de guardar en LOGRA. Salir conservando el borrador local?');}
     function unload(e){if(dirty||busy||saving){e.preventDefault();e.returnValue='';}}
-    function online(){if(dirty&&!conflict)save().catch(fail);}
+    function online(){if(!window.SOMOffline&&dirty&&!conflict)save().catch(fail);}
     window.addEventListener('beforeunload',unload);window.addEventListener('online',online);
     active={canLeave,destroy(){disposed=true;clearTimeout(saveTimer);controllers.forEach(c=>c.abort());window.removeEventListener('beforeunload',unload);window.removeEventListener('online',online);root.classList.remove('som-logra');root.querySelectorAll('dialog').forEach(d=>d.close());}};
     function modal(title,html){const d=document.createElement('dialog');d.className='lw-dialog';d.innerHTML=`<header><h3>${esc(title)}</h3><button type="button" aria-label="Cerrar">×</button></header>${html}`;root.append(d);d.querySelector('header button').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d;}
@@ -75,7 +75,12 @@
         finally{finishBusy();}
       };
     }
-    function adopt(result){current=result;original=clone(result);answers=Object.fromEntries(result.answers.map(a=>[key(a),clone(a)]));meetings=clone(result.report.agenda_items||[]);notes=result.report.agenda_notes||'';dirty=false;conflict=false;seq=0;page=0;group='';view=String(result.report.title).trim().toLowerCase()==='ong - agenda'?'agenda':'questions';}
+    function adopt(result){current=result;original=clone(result);answers=Object.fromEntries(result.answers.map(a=>[key(a),clone(a)]));meetings=clone(result.report.agenda_items||[]);notes=result.report.agenda_notes||'';dirty=false;conflict=false;seq=0;page=0;group='';view=String(result.report.title).trim().toLowerCase()==='ong - agenda'?'agenda':'questions';
+      if(boot.permissions.edit)window.SOMOffline?.bind(root,'/informes/logra/'+result.report.id,snapshot,
+        ()=>dirty&&current===result&&!disposed&&!conflict,
+        saved=>{if(!disposed&&current===result){localStorage.removeItem(cacheKey());adopt(saved);render();}},
+        ()=>saving||busy||disposed||current!==result);
+    }
     async function open(id){if(!canLeave())return;clearTimeout(saveTimer);const requestNumber=++navigation;const result=await request('/'+id);if(disposed||requestNumber!==navigation)return;adopt(result);message();
       try{const saved=JSON.parse(localStorage.getItem(cacheKey())||'null');if(saved&&boot.permissions.edit&&confirm('Existe un borrador local de este reporte. Recuperarlo?')){
         answers=saved.answers;meetings=saved.meetings;notes=saved.notes;dirty=true;seq++;conflict=saved.revision!==current.revision;
@@ -137,14 +142,18 @@
       }
       bind('add-meeting',()=>edit(null));root.querySelectorAll('[data-meeting]').forEach(n=>n.onclick=()=>edit(Number(n.dataset.meeting)));
     }
-    async function save(manual=false){
-      if(!current||!dirty||saving||busy||!boot.permissions.edit)return;
-      if(conflict)throw Error('Hay un conflicto pendiente. Descarga el borrador antes de recargar.');
-      clearTimeout(saveTimer);const captured=seq, id=current.report.id;
+    function snapshot(){
       const before=new Map(original.answers.map(a=>[key(a),a.bullets]));
       const body={revision:current.revision,answers:Object.values(answers).filter(a=>JSON.stringify(a.bullets)!==JSON.stringify(before.get(key(a))||[])).map(a=>({form_slug:a.form_slug,section:a.section,item_key:a.item_key,bullets:a.bullets}))};
       if(JSON.stringify(meetings)!==JSON.stringify(original.report.agenda_items||[]))body.agenda_items=clone(meetings);
       if(notes!==(original.report.agenda_notes||''))body.agenda_notes=notes;
+      return body;
+    }
+    async function save(manual=false){
+      if(!current||!dirty||saving||busy||!boot.permissions.edit)return;
+      if(conflict)throw Error('Hay un conflicto pendiente. Descarga el borrador antes de recargar.');
+      clearTimeout(saveTimer);const captured=seq, id=current.report.id;
+      const body=snapshot();
       saving=true;saveState();
       try{const result=await request('/'+id,'PATCH',body);if(disposed)return;current.revision=result.revision;current.report=result.report;original=clone(result);dirty=seq!==captured;
         if(!dirty){localStorage.removeItem(cacheKey());message(manual?'Guardado correctamente.':'');}else cache();

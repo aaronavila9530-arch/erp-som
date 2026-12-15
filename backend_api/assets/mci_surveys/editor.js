@@ -7,7 +7,7 @@
   function canLeave(){return !active || (!active.busy && (!active.dirty || confirm('There are unsaved changes. Discard them?')));}
   function destroy(){if(active){active.abort.abort();window.removeEventListener('beforeunload',active.unload);active=null;}}
   async function mount(root,opts){
-    const fetch=opts.transport||window.fetch.bind(window);
+    const fetch=window.SOMOffline?.transport||opts.transport||window.fetch.bind(window);
     destroy(); const s=active={dirty:false,busy:false,abort:new AbortController(),offset:0,q:''};
     s.unload=e=>{if(s.dirty||s.busy){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',s.unload);
     const $=q=>root.querySelector(q),live=()=>active===s;
@@ -90,7 +90,10 @@
           url:`/informes/mci-surveys/${row.id}/bundle`,getLanguage:()=>c.language,headers:opts.headers,run,dirty:()=>s.dirty,signal:s.abort.signal
         });
       }
-      const mark=()=>{s.dirty=true;$('#mci-save-state').textContent='Unsaved changes';};
+      if(editable&&row.id)window.SOMOffline?.bind($('#mci-form'),'/informes/mci-surveys/'+row.id,
+        ()=>({kind:opts.kind,service_id:row.service_id,content:c,version:payload.version,submit:false}),
+        ()=>s.dirty,result=>{s.dirty=false;editor(result);},()=>s.busy);
+      const mark=()=>{s.dirty=true;$('#mci-save-state').textContent='Unsaved changes';window.SOMOffline?.changed();};
       const languageLabel=document.createElement('label');languageLabel.textContent='Idioma del informe / Report language ';
       const languageSelect=document.createElement('select');languageSelect.setAttribute('aria-label','Idioma del informe');
       languageSelect.innerHTML='<option value="EN">English</option><option value="ES">Espa\u00f1ol</option>';

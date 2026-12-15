@@ -2,7 +2,7 @@
   const root=document.querySelector('main'),banner=document.querySelector('#identity');
   const token=location.hash.slice(1);
   let monitor;
-  const stop=()=>{clearInterval(monitor);root.replaceChildren();root.hidden=true;banner.textContent='Enlace no disponible. Solicita un enlace nuevo al administrador.';};
+  const stop=()=>{window.SOMOffline?.end();clearInterval(monitor);root.replaceChildren();root.hidden=true;banner.textContent='Enlace no disponible. Solicita un enlace nuevo al administrador.';};
   if(!/^[A-Za-z0-9_-]{43}$/.test(token))return stop();
   const request=async(path,options={})=>{
     const response=await fetch('/report-links/guest'+path,{...options,credentials:'omit',redirect:'error',cache:'no-store',
@@ -11,7 +11,7 @@
     return response;
   };
   const load=src=>new Promise((resolve,reject)=>{
-    const script=document.createElement('script');script.src=src+'?v=shared1';script.onload=resolve;script.onerror=reject;document.head.append(script);
+    const script=document.createElement('script');script.src=src+'?v=offline1';script.onload=resolve;script.onerror=reject;document.head.append(script);
   });
   try{
     const response=await request('');
@@ -25,7 +25,7 @@
     }
     check();
     monitor=setInterval(()=>request('/status').catch(()=>{}),30000);
-    window.addEventListener('pageshow',e=>{if(e.persisted)request('/status').catch(stop);});
+    window.addEventListener('pageshow',e=>{if(e.persisted)request('/status').catch(()=>{});});
     banner.textContent=[link.company,link.recipient,link.label,link.editable?'Edición':'Solo lectura','Vence: '+new Date(link.expires_at).toLocaleString()].join(' · ');
     const prefix='/informes/'+({cert:'certificates',mci:'mci-surveys'}[family]||family);
     const route=prefix+'/'+(family==='cert'?kind+'/':'')+link.rid;
@@ -37,6 +37,7 @@
       return Response.json({detail:'Acción no disponible en este enlace.'},{status:403});
     }
     const api={transport,sharedId:link.rid,company:link.company,kind,user:'link-'+link.id,headers:()=>({'Content-Type':'application/json'})};
+    window.SOMOffline?.start(api.headers,'guest:'+link.company+':'+link.id,transport);
     if(family==='tally'){
       for(const file of ['tabulator.min','papaparse.min','tally'])await load('/som/tally-assets/'+file+'.js');
       async function send(method,path,body){

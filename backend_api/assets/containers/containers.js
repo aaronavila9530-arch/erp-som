@@ -7,7 +7,7 @@
   let active;
 
   async function mount(root, api) {
-    const fetch=api.transport||window.fetch.bind(window);
+    const fetch=window.SOMOffline?.transport||api.transport||window.fetch.bind(window);
     active?.destroy();
     let boot, report, revision, dirty = false, busy = false, disposed = false, offset = 0, total = 0;
     let sectionIndex = 0, baseline = {}, formValues = {}, listSequence = 0;
@@ -76,6 +76,12 @@
       baseline = Object.fromEntries(boot.sections.flatMap(s => s.fields.map(f => [f.key, formValue(f, report[f.key])])));
       formValues = {...baseline};
       renderEditor();
+      if(report.id&&boot.permissions.edit&&report.status!=='Approved'){
+        const activeReport=report;
+        window.SOMOffline?.bind($('.cw-body'),'/informes/containers/'+report.id,
+          ()=>({fields:changedFields(),version:revision,submit:false}),()=>dirty&&report===activeReport,
+          editor,()=>busy||disposed||report!==activeReport||!$('.cw-fields'));
+      }
     }
     function renderEditor() {
       const editable = report.id ? boot.permissions.edit && report.status !== 'Approved' : boot.permissions.create;
@@ -122,7 +128,7 @@
           dialog.innerHTML = '<h3>Propuesta de PORTIA</h3><textarea rows="14"></textarea><footer><button type="button" data-cancel>Conservar original</button><button type="button" data-apply>Aplicar propuesta</button></footer>';
           root.append(dialog); dialog.querySelector('textarea').value = result.text || '';
           dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
-          dialog.querySelector('[data-apply]').onclick = () => { formValues[key] = dialog.querySelector('textarea').value; dirty = true; dialog.close(); renderEditor(); };
+          dialog.querySelector('[data-apply]').onclick = () => { formValues[key] = dialog.querySelector('textarea').value; dirty = true; dialog.close(); renderEditor(); window.SOMOffline?.changed(); };
           dialog.onclose = () => dialog.remove(); dialog.showModal();
         });
       }));

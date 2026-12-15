@@ -6,7 +6,7 @@
   function canLeave(){return !active||(!active.busy&&(!active.dirty||confirm('Hay cambios sin guardar. Desea salir?')));}
   function destroy(){if(active){active.controller.abort();window.removeEventListener('beforeunload',active.unload);}active=null;}
   async function mount(root,options){
-    const fetch=options.transport||window.fetch.bind(window);
+    const fetch=window.SOMOffline?.transport||options.transport||window.fetch.bind(window);
     destroy();
     const s=active={root,options,controller:new AbortController(),dirty:false,busy:false,record:null};
     const alive=()=>active===s;
@@ -115,6 +115,8 @@
       root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showPanel(b.dataset.tab));
       showPanel(previousPanel??(layouts?String(sections.findIndex(g=>g.name==='Draft')):'0'));
       $('#draft-form').onsubmit=e=>e.preventDefault();
+      if(editable)window.SOMOffline?.bind($('#draft-form'),'/informes/draft/'+record.id,changes,()=>s.dirty,
+        result=>{s.cancelCalculation?.();editor(result);},()=>s.busy);
       let calculationTimer,calculationSequence=0,calculating=false;
       let localCalculator=null;
       if(record.calculation_model&&window.SOMDraftCalculator){

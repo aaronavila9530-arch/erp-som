@@ -16,7 +16,7 @@
     current = null;
   }
   async function mount(root, options) {
-    const fetch=options.transport||window.fetch.bind(window);
+    const fetch=window.SOMOffline?.transport||options.transport||window.fetch.bind(window);
     destroy();
     const s = current = {root, options, controller:new AbortController(), dirty:false, busy:false, mode:"review", kind:options.kind || "weight", offset:0, q:"", status:"", record:null};
     const $ = sel => root.querySelector(sel);
@@ -229,7 +229,7 @@
         tools.innerHTML='<button type="button" title="Agregar texto" aria-label="Agregar texto">+</button><button type="button" title="Eliminar ultimo texto" aria-label="Eliminar ultimo texto">−</button>';
         const [add,remove]=tools.children;
         function refresh(){inputs.forEach((input,i)=>input.parentElement.hidden=i>=count);add.disabled=!editable||count===inputs.length;remove.disabled=!editable||count===1;}
-        const mark=()=>{s.dirty=true;$('#cert-save-state').textContent='Cambios sin guardar';};
+        const mark=()=>{s.dirty=true;$('#cert-save-state').textContent='Cambios sin guardar';window.SOMOffline?.changed();};
         add.onclick=()=>{if(count<inputs.length){count++;refresh();inputs[count-1].focus();}};
         remove.onclick=()=>{if(count<=1)return;const input=inputs[count-1];if(input.value.trim()&&!confirm('Eliminar este texto?'))return;input.value='';count--;mark();refresh();};
         section.append(tools);refresh();
@@ -260,7 +260,7 @@
         if(!e.target.matches("input[name], textarea[name], select[name]"))return;
         s.dirty=true;$("#cert-save-state").textContent="Cambios sin guardar";
       };
-      async function save(submit) {
+      function snapshot(submit=false) {
         // Snapshot before disabling controls; disabled fields are omitted by FormData.
         const fields={};
         for(const f of spec.sections.flatMap(g=>g.fields)) {
@@ -269,8 +269,14 @@
           const old=f.type==='checkbox'?!!row[f.key]:f.type==="date"?dateText(row[f.key]):String(row[f.key]??"");
           if(!row.id || v!==old) fields[f.key]=v;
         }
+        return {fields,version:payload.version,submit};
+      }
+      if(editable&&row.id)window.SOMOffline?.bind($("#cert-form"),'/informes/certificates/'+s.kind+'/'+row.id,snapshot,
+        ()=>s.dirty,result=>{s.dirty=false;editor(result);},()=>s.busy);
+      async function save(submit) {
+        const body=snapshot(submit);
         await run(async()=>{
-          const result=await api(`/${s.kind}${row.id?"/"+row.id:""}`,row.id?"PATCH":"POST",{fields,version:payload.version,submit});
+          const result=await api(`/${s.kind}${row.id?"/"+row.id:""}`,row.id?"PATCH":"POST",body);
           if(!alive())return;
           s.dirty=false;editor(result);$("#cert-save-state").textContent="Guardado";
         });

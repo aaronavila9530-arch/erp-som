@@ -1465,20 +1465,21 @@ def som_web_home() -> HTMLResponse:
 
   <link rel="stylesheet" href="/som/tally-assets/tabulator.min.css?v=1">
   <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
+  <script src="/som/offline.js?v=1"></script>
   <script src="/report-links/assets/admin.js"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
   <script src="/som/tally-assets/tally.js?v=20261022-4"></script>
   <link rel="stylesheet" href="/informes/containers/assets/containers.css?v=20261019-1">
-  <script src="/informes/containers/assets/containers.js?v=20261210-selection-1"></script>
+  <script src="/informes/containers/assets/containers.js?v=offline1"></script>
   <link rel="stylesheet" href="/informes/logra/assets/logra.css?v=20261019-1">
-  <script src="/informes/logra/assets/logra.js?v=20261019-1"></script>
+  <script src="/informes/logra/assets/logra.js?v=offline1"></script>
   <link rel="stylesheet" href="/informes/certificates/assets/certificates.css?v=20261123-bunker-audit-1">
-  <script src="/informes/certificates/assets/certificates.js?v=20261210-selection-1"></script>
+  <script src="/informes/certificates/assets/certificates.js?v=offline1"></script>
   <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261210-excel-native-1">
   <script src="/informes/draft/assets/draft-calculator.js?v=20261211-local-1"></script>
-  <script src="/informes/draft/assets/draft.js?v=20261211-local-1"></script>
-  <script src="/informes/mci-surveys/editor.js?v=20261210-selection-1"></script>
+  <script src="/informes/draft/assets/draft.js?v=offline1"></script>
+  <script src="/informes/mci-surveys/editor.js?v=offline1"></script>
   <link rel="stylesheet" href="/comercial/web/assets/comercial.css?v={asset_version}">
   <script src="/comercial/web/assets/comercial.js?v={asset_version}"></script>
   <link rel="stylesheet" href="/som/admin-assets/admin.css?v={asset_version}">
@@ -2234,6 +2235,7 @@ def som_web_home() -> HTMLResponse:
       return false;
     }
     function showLogin() {
+      window.SOMOffline?.end();
       gmailAdminSession = null;
       $("loginView").classList.remove("hidden");
       $("appView").classList.add("hidden");
@@ -2246,6 +2248,7 @@ def som_web_home() -> HTMLResponse:
       $("sessionText").textContent = `${session.usuario} · ${session.rol}`;
       $("company").value = session.company || "MSL-CR";
       $("companyTop").value = session.company || "MSL-CR";
+      window.SOMOffline?.start(headers);
       renderNav();
       selectModule(currentModule);
       registerSomServiceWorker();
@@ -2386,6 +2389,7 @@ def som_web_home() -> HTMLResponse:
       $("brandLogo").src = selectedCompany().startsWith("MCI") ? "/som/logo/mci?v={asset_version}" : "/som/logo/msl?v={asset_version}";
     }
     function selectModule(code) {
+      if(window.SOMOffline?.blocked() && $("content")?.childElementCount)return;
       if (currentModule === "admin_users" && !SOMAdmin.canLeave()) return;
       if (currentModule === "admin_users") SOMAdmin.destroy();
       if (currentModule === "comercial" && !SOMCommercial.canLeave()) return;
@@ -10679,6 +10683,7 @@ def som_web_home() -> HTMLResponse:
       if (currentModule === "hhrre" || currentModule === "hhrr") renderHHRR();
     };
     function changeCompany(value) {
+      if(window.SOMOffline?.blocked()){ $("company").value=session.company; $("companyTop").value=session.company; return; }
       if (!value) return;
       if (currentModule === "admin_users" && !SOMAdmin.canLeave()) {
         $("company").value=session.company; $("companyTop").value=session.company; return;
@@ -10811,6 +10816,11 @@ def som_web_manifest():
         media_type="application/manifest+json",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
+
+
+@router.get("/som/offline.js")
+def offline_script():
+    return FileResponse(_ASSETS/'offline.js',media_type='text/javascript',headers={'Cache-Control':'no-cache'})
 
 
 @router.get("/som/service-worker.js")
