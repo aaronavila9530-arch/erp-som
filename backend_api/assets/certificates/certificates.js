@@ -16,6 +16,7 @@
     current = null;
   }
   async function mount(root, options) {
+    const fetch=options.transport||window.fetch.bind(window);
     destroy();
     const s = current = {root, options, controller:new AbortController(), dirty:false, busy:false, mode:"review", kind:options.kind || "weight", offset:0, q:"", status:"", record:null};
     const $ = sel => root.querySelector(sel);
@@ -296,6 +297,7 @@
     }
     await run(async()=>{
       s.boot=await api("/bootstrap");
+      if(options.sharedId){editor(await api('/'+s.kind+'/'+options.sharedId));return;}
       s.boot.types=Object.fromEntries(Object.entries(s.boot.types).filter(([k])=>options.kind ? k===options.kind : !['grain','condition','cargo_condition','logistics','port_captancy','crane','bunker'].includes(k)));
       if(alive())await list();
     });

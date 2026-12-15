@@ -1465,6 +1465,7 @@ def som_web_home() -> HTMLResponse:
 
   <link rel="stylesheet" href="/som/tally-assets/tabulator.min.css?v=1">
   <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
+  <script src="/report-links/assets/admin.js"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
   <script src="/som/tally-assets/tally.js?v=20261022-4"></script>
@@ -1826,7 +1827,7 @@ def som_web_home() -> HTMLResponse:
       finally { gmailAdminPrompt = null; }
     }
     async function secureFetch(path, options) {
-      const protectedPath = path.startsWith("/accounting/tax/gmail/") || path.startsWith("/admin/users") || path.startsWith("/tally/access-links");
+      const protectedPath = path.startsWith("/accounting/tax/gmail/") || path.startsWith("/admin/users") || path.startsWith("/tally/access-links") || path.startsWith("/report-links/admin");
       if (protectedPath) {
         const token = await authorizeGmailAdministration();
         options.headers = { ...options.headers, Authorization:`Bearer ${token}` };
@@ -2469,6 +2470,10 @@ def som_web_home() -> HTMLResponse:
         permissions.className="report-permissions";
         permissions.onclick=()=>selectModule("admin_users");
         $("reportAdministration").appendChild(permissions);
+        const links=permissions.cloneNode(false);
+        links.textContent="Administrar enlaces";
+        links.onclick=()=>window.reportLinks(secureFetch,fixedHeaders,selectedCompany());
+        $("reportAdministration").appendChild(links);
       }
       if (informesView === "vessels") {
         $("reportSubtypes").innerHTML='<nav class="som-report-tabs" aria-label="Informes de buques"><label for="vesselReportType">Tipo de informe</label><select id="vesselReportType"><option value="grain">Grain Sampling / Muestreos de Granos</option><option value="draft">Draft Survey</option><option value="bunker">Bunker Survey / On Hire / Off Hire / SPOT</option></select></nav>';

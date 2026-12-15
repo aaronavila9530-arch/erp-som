@@ -287,6 +287,8 @@ app.include_router(certificates_web_router)
 app.include_router(draft_web_router)
 app.include_router(mci_surveys_web_router)
 app.include_router(tally_access_router)
+from routers.report_links import router as report_links_router
+app.include_router(report_links_router)
 app.include_router(companies_router)
 app.include_router(masterdata_bank_accounts_router)
 app.include_router(masterdata_forms_router)

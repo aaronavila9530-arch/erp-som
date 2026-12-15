@@ -9,6 +9,7 @@
   const icon = name => `<img alt="" width="20" height="20" src="/som/queue-icon/${name}.svg">`;
   let active;
   async function mount(root, api) {
+    const fetch=api.transport||window.fetch.bind(window);
     active?.destroy();
     root.classList.add('som-logra');
     let boot, current, original, answers = {}, meetings = [], notes = '', seq = 0, dirty = false, busy = false, saving = false, conflict = false, disposed = false;
@@ -155,7 +156,7 @@
     }
     async function history(){const result=await request('/'+current.report.id+'/history');const id=current.report.id;const d=modal('Historial',`<div class="lw-history">${result.data.map(r=>`<button data-revision="${r.id}">Version ${r.version} · ${esc(r.saved_by)} · ${esc(String(r.created_at).replace('T',' '))}</button>`).join('')||'<p>Sin versiones registradas</p>'}</div><pre data-snapshot></pre>`);d.querySelectorAll('[data-revision]').forEach(n=>n.onclick=run(async()=>{const snapshot=await request(`/${id}/history/${n.dataset.revision}`);d.querySelector('[data-snapshot]').textContent=JSON.stringify(snapshot,null,2);}));}
     async function executive(){if(busy)return;if(!selected.size)throw Error('Selecciona los cuestionarios para el reporte ejecutivo.');busy=true;const language=$('[data-language]').value;message('PORTIA esta preparando el reporte ejecutivo...');try{const result=await request('/executive','POST',{ids:[...selected],language});message();const d=modal('Reporte ejecutivo IA',`<p>${result.answer_count} respuestas consideradas</p><div class="lw-ai-text">${esc(result.text)}</div><footer><button data-ai-export="docx">Word</button><button data-ai-export="pdf">PDF</button></footer>`);d.querySelectorAll('[data-ai-export]').forEach(n=>n.onclick=run(async()=>download(await request('/executive/export','POST',{text:result.text,kind:n.dataset.aiExport},true),`LOGRA_Ejecutivo_${language}.${n.dataset.aiExport}`)));}finally{busy=false;}}
-    try{boot=await request('/bootstrap');if(disposed)return;bind('new',()=>newReport());await list();}catch(error){fail(error);}
+    try{boot=await request('/bootstrap');if(disposed)return;bind('new',()=>newReport());if(api.sharedId)await open(api.sharedId);else await list();}catch(error){fail(error);}
   }
   window.SOMLogra={mount,canLeave:()=>!active||active.canLeave(),destroy:()=>{active?.destroy();active=null;}};
 })();

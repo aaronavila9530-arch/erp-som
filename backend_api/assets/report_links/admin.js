@@ -1,0 +1,93 @@
+window.reportLinks=async function(send,headers,company){
+  const call=async(path='',method='GET',body)=>{
+    const response=await send('/report-links/admin'+path,{method,cache:'no-store',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data=await response.json();
+    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'No se pudo completar la operación.');
+    return data;
+  };
+  let data;
+  try{data=await call();}catch(e){alert(e.message);return;}
+  const dialog=document.createElement('dialog');
+  dialog.id='shareReports';
+  dialog.innerHTML=`<style>
+  #shareReports{width:min(920px,94vw);max-height:90vh;border:1px solid #bbcdd3;border-radius:8px;padding:20px;color:#153348;background:white;font:14px system-ui}
+  #shareReports::backdrop{background:#102d4070}
+  #shareReports form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:14px}
+  #shareReports label{display:grid;gap:5px;min-width:0}
+  #shareReports input,#shareReports select,#shareReports button{background:white;color:#153348;border:1px solid #adc3ca;border-radius:4px;padding:8px;min-width:0;max-width:100%;font:inherit}
+  #shareReports button{cursor:pointer}#shareReports button:hover{background:#edf6f5}
+  #shareReports button[type=submit]{background:#007374;color:white}
+  #shareReports article{padding:12px 0;border-top:1px solid #d5e1e5;overflow-wrap:anywhere}
+  #shareReports article button{margin:6px 6px 0 0}#shareReports .full{grid-column:1/-1}
+  </style><button id="close" style="float:right">Cerrar</button><h2>Enlaces de informes · <span></span></h2>
+  <form><label>Tipo de informe<select id="kind"></select></label>
+  <label>Buscar informe<input id="q" maxlength="150" placeholder="Número, buque o nombre"></label>
+  <div style="align-self:end"><button type="button" id="prev">Anterior</button> <button type="button" id="next">Siguiente</button></div>
+  <label class="full">Informe específico<select id="rid" required></select></label>
+  <label>Tipo de destinatario<select id="category"><option>Empleado</option><option>Proveedor</option><option>Surveyor</option></select></label>
+  <label>Nombre o correo<input id="recipient" required maxlength="150"></label>
+  <label>Permiso<select id="mode"><option value="read">Solo lectura</option><option value="edit">Lectura y edición</option></select></label>
+  <label>Vigencia<select id="unit"><option value="3600000">Horas</option><option value="86400000">Días</option><option value="0">Fecha y hora local</option></select></label>
+  <label id="duration">Cantidad<input id="hours" type="number" min="1" value="8" required></label>
+  <label id="date" style="display:none">Vence el<input id="until" type="datetime-local" disabled required></label>
+  <button type="submit" style="align-self:end">Crear enlace</button></form>
+  <p>Quien reciba el enlace podrá usarlo sin iniciar sesión. Compártelo solo con el destinatario.</p>
+  <div id="out" hidden><input readonly style="width:75%" aria-label="Enlace generado"> <button>Copiar enlace</button></div>
+  <p role="alert" style="color:#a42726"></p><h3>Enlaces e historial</h3><section></section>`;
+  document.body.append(dialog);dialog.showModal();
+  const $=s=>dialog.querySelector(s),fail=e=>$('[role=alert]').textContent=e.message;
+  $('h2 span').textContent=company;
+  $('#close').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+  for(const [key,title] of Object.entries(data.types))$('#kind').add(new Option(title,key));
+  let offset=0,seq=0,timer;
+  async function search(){
+    const id=++seq;
+    $('#rid').replaceChildren(new Option('Selecciona un informe',''));
+    $('#prev').disabled=$('#next').disabled=true;
+    try{
+      const rows=await call('/search?'+new URLSearchParams({target:$('#kind').value,q:$('#q').value,offset}));
+      if(id!==seq)return;
+      rows.forEach(r=>$('#rid').add(new Option(r.label,r.id)));
+      if(!rows.length)$('#rid').options[0].textContent='Sin resultados';
+      $('#prev').disabled=!offset;$('#next').disabled=rows.length<50;
+    }catch(e){fail(e);}
+  }
+  $('#kind').onchange=$('#q').oninput=()=>{seq++;offset=0;$('#rid').replaceChildren();clearTimeout(timer);timer=setTimeout(search,200);};
+  $('#prev').onclick=()=>{offset=Math.max(0,offset-50);search();};
+  $('#next').onclick=()=>{offset+=50;search();};
+  $('#unit').onchange=()=>{
+    const fixed=$('#unit').value==='0';
+    $('#duration').style.display=fixed?'none':'grid';$('#date').style.display=fixed?'grid':'none';
+    $('#hours').disabled=fixed;$('#until').disabled=!fixed;
+  };
+  function render(rows){
+    $('section').replaceChildren();
+    for(const r of rows){
+      const item=document.createElement('article'),name=document.createElement('strong'),info=document.createElement('div');
+      name.textContent=r.recipient+' · '+r.category+' · '+r.label;
+      info.textContent=[r.editable?'Edición':'Lectura',r.revoked_at?'Revocado':r.active?'Activo':'Vencido','Vence: '+new Date(r.expires_at).toLocaleString(),'Creado por '+r.issuer].join(' · ');
+      item.append(name,info);
+      const history=document.createElement('button'),log=document.createElement('div');
+      history.textContent='Actividad';
+      history.onclick=async()=>{try{const events=await call('/'+r.id+'/events');log.style.whiteSpace='pre-line';log.textContent=events.map(e=>new Date(e.occurred_at).toLocaleString()+' · '+e.action).join('\n')||'Sin actividad';}catch(e){fail(e);}};
+      item.append(history);
+      if(r.active){
+        const revoke=document.createElement('button');revoke.textContent='Revocar';
+        revoke.onclick=async()=>{if(confirm('¿Revocar el enlace de '+name.textContent+'?'))try{await call('/'+r.id,'DELETE');$('#out').hidden=true;render((await call()).links);}catch(e){fail(e);}};
+        item.append(revoke);
+      }
+      item.append(log);$('section').append(item);
+    }
+  }
+  $('#out button').onclick=async()=>{try{await navigator.clipboard.writeText($('#out input').value);$('#out button').textContent='Copiado';}catch{$('#out input').select();}};
+  $('form').onsubmit=async e=>{
+    e.preventDefault();$('button[type=submit]').disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
+    try{
+      const unit=Number($('#unit').value),end=unit?new Date(Date.now()+unit*Number($('#hours').value)):new Date($('#until').value);
+      const result=await call('','POST',{target:$('#kind').value,q:$('#q').value,offset,rid:Number($('#rid').value),category:$('#category').value,recipient:$('#recipient').value,editable:$('#mode').value==='edit',expires_at:end.toISOString()});
+      $('#out input').value=location.origin+result.path;$('#out').hidden=false;$('#out button').textContent='Copiar enlace';
+      render((await call()).links);
+    }catch(e){fail(e);}finally{$('button[type=submit]').disabled=false;}
+  };
+  render(data.links);search();
+};

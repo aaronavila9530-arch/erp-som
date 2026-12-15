@@ -7,6 +7,7 @@
   let active;
 
   async function mount(root, api) {
+    const fetch=api.transport||window.fetch.bind(window);
     active?.destroy();
     let boot, report, revision, dirty = false, busy = false, disposed = false, offset = 0, total = 0;
     let sectionIndex = 0, baseline = {}, formValues = {}, listSequence = 0;
@@ -195,6 +196,7 @@
     }
     try {
       boot = await request('/bootstrap'); if (disposed) return;
+      if(api.sharedId){editor(await request('/'+api.sharedId));return;}
       $('[data-action="new"]').hidden = true;
       $('[data-action="new"]').onclick = run(newReport);
       $('[data-workflow="create"]').hidden=!boot.permissions.create;

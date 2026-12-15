@@ -6,6 +6,7 @@
   function canLeave(){return !active||(!active.busy&&(!active.dirty||confirm('Hay cambios sin guardar. Desea salir?')));}
   function destroy(){if(active){active.controller.abort();window.removeEventListener('beforeunload',active.unload);}active=null;}
   async function mount(root,options){
+    const fetch=options.transport||window.fetch.bind(window);
     destroy();
     const s=active={root,options,controller:new AbortController(),dirty:false,busy:false,record:null};
     const alive=()=>active===s;
@@ -181,7 +182,7 @@
       $('#draft-download').onclick=()=>{if(s.dirty){error('Guarde y recalcule antes de exportar.');return;}const format=$('#draft-format').value;run(async()=>{const response=await api('/'+record.id+'/export/'+format);const blob=await response.blob();if(!alive())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=record.report_number+' Draft Survey.'+(format==='word'?'docx':['source','excel'].includes(format)?'xlsx':'pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});};
     }
     shell('<p role="status">Cargando Draft Survey...</p>');
-    await run(async()=>{s.boot=await json('/bootstrap');if(!s.boot.ready)throw new Error('Draft Survey esta pendiente de habilitacion.');await list();});
+    await run(async()=>{s.boot=await json('/bootstrap');if(!s.boot.ready)throw new Error('Draft Survey esta pendiente de habilitacion.');if(options.sharedId)editor(await json('/'+options.sharedId));else await list();});
   }
   window.SOMDraft={mount,destroy,canLeave};
 })();

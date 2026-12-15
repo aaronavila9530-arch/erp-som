@@ -283,7 +283,7 @@ def update_project(pid: int, body: ProjectInput, ctx=Depends(writer), conn=Depen
 
 @router.get("/tally/projects/{pid}/sheets/{hold}")
 def get_sheet(pid: int, hold: int, ctx=Depends(context), conn=Depends(get_db)):
-    schema(conn)
+    if not ctx.get('existing_project_only'):schema(conn)
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         p = project(cur, pid, ctx)
         if hold not in p["holds"]:
@@ -297,7 +297,7 @@ def get_sheet(pid: int, hold: int, ctx=Depends(context), conn=Depends(get_db)):
 
 @router.put("/tally/projects/{pid}/sheets/{hold}")
 def save_sheet(pid: int, hold: int, body: SheetInput, ctx=Depends(writer), conn=Depends(get_db)):
-    schema(conn)
+    if not ctx.get('existing_project_only'):schema(conn)
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         p = project(cur, pid, ctx, True)
         if hold not in p["holds"]:

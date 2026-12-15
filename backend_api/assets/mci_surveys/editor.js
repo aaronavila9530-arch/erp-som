@@ -7,6 +7,7 @@
   function canLeave(){return !active || (!active.busy && (!active.dirty || confirm('There are unsaved changes. Discard them?')));}
   function destroy(){if(active){active.abort.abort();window.removeEventListener('beforeunload',active.unload);active=null;}}
   async function mount(root,opts){
+    const fetch=opts.transport||window.fetch.bind(window);
     destroy(); const s=active={dirty:false,busy:false,abort:new AbortController(),offset:0,q:''};
     s.unload=e=>{if(s.dirty||s.busy){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',s.unload);
     const $=q=>root.querySelector(q),live=()=>active===s;
@@ -155,7 +156,7 @@
       root.querySelectorAll('[data-status]').forEach(b=>b.onclick=()=>{if(s.dirty){$('#mci-error').textContent='Save changes before reviewing.';return;}if(!confirm('Confirm status change?'))return;run(async()=>editor(await request(`/informes/mci-surveys/${row.id}/status`,'POST',{version:payload.version,status:b.dataset.status})));});
       root.querySelectorAll('[data-export]').forEach(b=>b.onclick=()=>{if(s.dirty){$('#mci-error').textContent='Save changes before downloading.';return;}run(async()=>{const r=await fetch(`/informes/mci-surveys/${row.id}/export/${b.dataset.export}?language=${encodeURIComponent(c.language)}`,{headers:opts.headers(),signal:s.abort.signal});if(!r.ok)throw Error('The document could not be generated. The saved report has not changed.');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=`Survey_${row.id}.${b.dataset.export==='word'?'docx':'pdf'}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});});
     }
-    shell('review','');await run(async()=>{s.boot=await request('/informes/mci-surveys/bootstrap?kind='+encodeURIComponent(opts.kind));if(!s.boot.ready){shell('review','<p>This module is not enabled yet.</p>');return;}await list();});
+    shell('review','');await run(async()=>{s.boot=await request('/informes/mci-surveys/bootstrap?kind='+encodeURIComponent(opts.kind));if(!s.boot.ready){shell('review','<p>This module is not enabled yet.</p>');return;}if(opts.sharedId)editor(await request('/informes/mci-surveys/'+opts.sharedId));else await list();});
   }
   window.SOMMCISurveys={mount,canLeave,destroy};
 })();
