@@ -21,7 +21,16 @@ class Links(TestCase):
         self.client.headers.update({'X-Report-Token':'a'*43,'X-Company-Code':'MCI-CR','X-Role':'master'})
 
     def test_admin_requires_real_session(self):
+        self.assertEqual(self.client.get('/report-links/admin/recipients?category=Empleado').status_code,401)
         self.assertEqual(self.client.get('/report-links/admin').status_code,401)
+
+    def test_catalog(self):
+        for category,table in [('Empleado','empleados'),('Proveedor','proveedor'),('Surveyor','surveyor')]:
+            links.recipients(category,links.context('MCI-CR'),self.db)
+            query,args=self.cur.execute.call_args.args
+            self.assertIn('FROM '+table+' WHERE company_code=%s',query)
+            self.assertIn('COALESCE(activo,TRUE)',query)
+            self.assertEqual(args,('MCI-CR',))
 
     def test_invalid(self):
         self.cur.fetchone.return_value=None

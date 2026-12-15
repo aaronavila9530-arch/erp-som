@@ -25,7 +25,8 @@ window.reportLinks=async function(send,headers,company){
   <div style="align-self:end"><button type="button" id="prev">Anterior</button> <button type="button" id="next">Siguiente</button></div>
   <label class="full">Informe específico<select id="rid" required></select></label>
   <label>Tipo de destinatario<select id="category"><option>Empleado</option><option>Proveedor</option><option>Surveyor</option></select></label>
-  <label>Nombre o correo<input id="recipient" required maxlength="150"></label>
+  <label>Buscar por nombre o código<input id="filterRecipient" autocomplete="off" type="search"></label>
+  <label>Destinatario<select id="recipient" required></select></label>
   <label>Permiso<select id="mode"><option value="read">Solo lectura</option><option value="edit">Lectura y edición</option></select></label>
   <label>Vigencia<select id="unit"><option value="3600000">Horas</option><option value="86400000">Días</option><option value="0">Fecha y hora local</option></select></label>
   <label id="duration">Cantidad<input id="hours" type="number" min="1" value="8" required></label>
@@ -40,6 +41,32 @@ window.reportLinks=async function(send,headers,company){
   $('#close').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
   for(const [key,title] of Object.entries(data.types))$('#kind').add(new Option(title,key));
   let offset=0,seq=0,timer;
+  let people=[],generation=0;
+  const normalize=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  function filterPeople(){
+    const query=normalize($('#filterRecipient').value);
+    const hits=people.filter(r=>normalize(r.name+' '+r.code).includes(query));
+    $('#recipient').replaceChildren(new Option(hits.length?'Selecciona un destinatario':'Sin coincidencias',''));
+    for(const r of hits)$('#recipient').add(new Option(r.name+' · '+r.code,r.code));
+    $('#out').hidden=true;
+  }
+  async function loadPeople(){
+    const current=++generation;
+    people=[];$('#filterRecipient').value='';$('#filterRecipient').disabled=true;
+    $('#out').hidden=true;
+    $('#recipient').replaceChildren(new Option('Cargando Master Data…',''));
+    try{
+      const rows=await call('/recipients?category='+encodeURIComponent($('#category').value));
+      if(current!==generation)return;
+      people=rows;$('#filterRecipient').disabled=false;filterPeople();
+    }catch(e){
+      if(current!==generation)return;
+      $('#recipient').replaceChildren(new Option('No se pudo cargar el catálogo',''));fail(e);
+    }
+  }
+  $('#category').onchange=loadPeople;
+  $('#filterRecipient').oninput=filterPeople;
+  $('form').addEventListener('input',()=>$('#out').hidden=true);
   async function search(){
     const id=++seq;
     $('#rid').replaceChildren(new Option('Selecciona un informe',''));
@@ -84,10 +111,10 @@ window.reportLinks=async function(send,headers,company){
     e.preventDefault();$('button[type=submit]').disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
     try{
       const unit=Number($('#unit').value),end=unit?new Date(Date.now()+unit*Number($('#hours').value)):new Date($('#until').value);
-      const result=await call('','POST',{target:$('#kind').value,q:$('#q').value,offset,rid:Number($('#rid').value),category:$('#category').value,recipient:$('#recipient').value,editable:$('#mode').value==='edit',expires_at:end.toISOString()});
+      const result=await call('','POST',{target:$('#kind').value,q:$('#q').value,offset,rid:Number($('#rid').value),category:$('#category').value,recipient_code:$('#recipient').value,editable:$('#mode').value==='edit',expires_at:end.toISOString()});
       $('#out input').value=location.origin+result.path;$('#out').hidden=false;$('#out button').textContent='Copiar enlace';
       render((await call()).links);
     }catch(e){fail(e);}finally{$('button[type=submit]').disabled=false;}
   };
-  render(data.links);search();
+  render(data.links);search();loadPeople();
 };

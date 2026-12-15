@@ -87,11 +87,26 @@ def search(target:str,q:str='',offset:int=0,ctx=Depends(admin),conn=Depends(get_
         ('id','name','title','number','report_number','linked_report_number','report_no','cert_no','vessel','client','customer','requested_by','status') if r.get(k)))) for r in rows]
 
 
+Category=Literal['Empleado','Proveedor','Surveyor']
+
+
+@router.get('/admin/recipients')
+def recipients(category:Category,ctx=Depends(admin),conn=Depends(get_db)):
+    table={'Empleado':'empleados','Proveedor':'proveedor','Surveyor':'surveyor'}[category]
+    fallback="NULLIF(TRIM(nombrecomercial),'')" if category=='Proveedor' else 'NULL'
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(f"""SELECT codigo::text AS code,
+            COALESCE(NULLIF(TRIM(CONCAT_WS(' ',nombre,apellidos)),''),{fallback},codigo::text) AS name
+            FROM {table} WHERE company_code=%s AND COALESCE(activo,TRUE)
+            AND NULLIF(TRIM(codigo::text),'') IS NOT NULL ORDER BY name,code""",(ctx['company'],))
+        return cur.fetchall()
+
+
 class Issue(BaseModel):
     target:str
     rid:int=Field(gt=0)
-    category:Literal['Empleado','Proveedor','Surveyor']
-    recipient:str=Field(min_length=1,max_length=150)
+    category:Category
+    recipient_code:str=Field(min_length=1,max_length=150)
     editable:bool
     expires_at:datetime
     q:str=''
@@ -102,13 +117,16 @@ class Issue(BaseModel):
 def issue(body:Issue,response:Response,ctx=Depends(admin),conn=Depends(get_db)):
     rows=search(body.target,body.q,body.offset,ctx,conn)
     label=next((r['label'] for r in rows if r['id']==body.rid),None)
-    if not label or not body.recipient.strip() or not body.expires_at.tzinfo:raise HTTPException(422,'Revise el informe, destinatario y vencimiento.')
+    matches=[r for r in recipients(body.category,ctx,conn) if r['code']==body.recipient_code]
+    if len(matches)!=1:raise HTTPException(422,'Seleccione un destinatario activo de Master Data.')
+    recipient=matches[0]['name']+' ('+body.recipient_code+')'
+    if not label or not body.expires_at.tzinfo:raise HTTPException(422,'Revise el informe y vencimiento.')
     token=secrets.token_urlsafe(32)
     with conn.cursor() as cur:
         cur.execute("""INSERT INTO report_access_links(digest,company,target,rid,label,recipient,category,editable,issuer,expires_at)
             SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s WHERE %s>clock_timestamp() RETURNING id""",
             (hashlib.sha256(token.encode()).hexdigest(),ctx['company'],body.target,body.rid,
-             types(ctx)[body.target]+' · '+label,body.recipient.strip(),body.category,body.editable,ctx['user'],body.expires_at,body.expires_at))
+             types(ctx)[body.target]+' · '+label,recipient,body.category,body.editable,ctx['user'],body.expires_at,body.expires_at))
         if not cur.fetchone():raise HTTPException(422,'El vencimiento debe ser futuro.')
     conn.commit()
     response.headers['Cache-Control']='no-store'
