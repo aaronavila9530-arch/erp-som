@@ -2,10 +2,11 @@ import base64
 from datetime import datetime
 
 import bcrypt
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from database import get_conn, release_conn
+from routers import offline_forms
 from routers.totp_service import (
     confirm_totp_enrollment,
     start_totp_enrollment,
@@ -287,7 +288,7 @@ def mobile_login(payload: LoginRequest):
 
 
 @router.post("/totp/confirm")
-def mobile_confirm_totp(payload: TotpRequest):
+def mobile_confirm_totp(payload: TotpRequest, request: Request, response: Response):
     usuario = (payload.usuario or "").strip()
     codigo = (payload.codigo or "").strip()
 
@@ -299,11 +300,14 @@ def mobile_confirm_totp(payload: TotpRequest):
 
     rol = _fetch_role(usuario)
     _touch_last_login(usuario)
-    return _session_payload(usuario, rol)
+    session = _session_payload(usuario, rol)
+    if request.headers.get("X-SOM-Recovery") == "1":
+        offline_forms.issue(response, session["usuario"], [m["code"] for m in session["modules"]])
+    return session
 
 
 @router.post("/totp/verify")
-def mobile_verify_totp(payload: TotpRequest):
+def mobile_verify_totp(payload: TotpRequest, request: Request, response: Response):
     usuario = (payload.usuario or "").strip()
     codigo = (payload.codigo or "").strip()
 
@@ -315,4 +319,7 @@ def mobile_verify_totp(payload: TotpRequest):
 
     rol = _fetch_role(usuario)
     _touch_last_login(usuario)
-    return _session_payload(usuario, rol)
+    session = _session_payload(usuario, rol)
+    if request.headers.get("X-SOM-Recovery") == "1":
+        offline_forms.issue(response, session["usuario"], [m["code"] for m in session["modules"]])
+    return session

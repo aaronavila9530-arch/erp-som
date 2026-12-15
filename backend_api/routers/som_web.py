@@ -16,7 +16,10 @@ from services.tenanting import company_code
 from services.home_pending import load_pending
 
 
+from routers import offline_forms
+
 router = APIRouter(tags=["SOM Web"])
+router.include_router(offline_forms.router)
 
 _ROOT = Path(__file__).resolve().parents[1]
 _ASSETS = _ROOT / "assets"
@@ -1465,7 +1468,8 @@ def som_web_home() -> HTMLResponse:
 
   <link rel="stylesheet" href="/som/tally-assets/tabulator.min.css?v=1">
   <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
-  <script src="/som/offline.js?v=1"></script>
+  <script src="/som/offline.js?v=2"></script>
+  <script src="/som/forms.js?v=1"></script>
   <script src="/report-links/assets/admin.js"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
@@ -1833,7 +1837,10 @@ def som_web_home() -> HTMLResponse:
         const token = await authorizeGmailAdministration();
         options.headers = { ...options.headers, Authorization:`Bearer ${token}` };
       }
-      const response = await fetch(path, options);
+      if(path.startsWith('/auth/mobile/totp/'))options.headers['X-SOM-Recovery']='1';
+      let response;
+      try { response=await fetch(path,options); }
+      catch(err){ if(session&&err.name!=='AbortError')window.SOMOffline?.disconnected(); throw err; }
       if (protectedPath && response.status === 401) gmailAdminSession = null;
       return response;
     }
@@ -2236,6 +2243,7 @@ def som_web_home() -> HTMLResponse:
     }
     function showLogin() {
       window.SOMOffline?.end();
+      window.SOMForms?.end();
       gmailAdminSession = null;
       $("loginView").classList.remove("hidden");
       $("appView").classList.add("hidden");
@@ -2249,6 +2257,7 @@ def som_web_home() -> HTMLResponse:
       $("company").value = session.company || "MSL-CR";
       $("companyTop").value = session.company || "MSL-CR";
       window.SOMOffline?.start(headers);
+      window.SOMForms?.start(headers,()=>currentModule);
       renderNav();
       selectModule(currentModule);
       registerSomServiceWorker();
@@ -10706,6 +10715,7 @@ def som_web_home() -> HTMLResponse:
       collectionClientesLoaded = false;
       if (session) {
         session.company = value;
+        window.SOMForms?.switchCompany();
         localStorage.setItem(SESSION_KEY, JSON.stringify(session));
         const saved = readLocalJson(PASSKEY_KEY);
         if (saved?.session) {
@@ -10818,6 +10828,11 @@ def som_web_manifest():
     )
 
 
+@router.get("/som/forms.js")
+def recovery_script():
+    return FileResponse(_ASSETS/'forms.js',media_type='text/javascript',headers={'Cache-Control':'no-cache'})
+
+
 @router.get("/som/offline.js")
 def offline_script():
     return FileResponse(_ASSETS/'offline.js',media_type='text/javascript',headers={'Cache-Control':'no-cache'})
@@ -10844,7 +10859,7 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
     for (const client of clientList) {
       if ('focus' in client) {
-        client.navigate(target);
+        if (new URL(client.url).pathname !== '/som') continue;
         return client.focus();
       }
     }

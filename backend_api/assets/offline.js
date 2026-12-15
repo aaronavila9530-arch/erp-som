@@ -89,6 +89,7 @@
   }
   function disconnected(){
     offline=true;
+    window.SOMForms?.capture();
     if(live(editor)){editor.pending=true;capture();}
     show();
   }
@@ -130,7 +131,7 @@
     if(!session||checking||sending)return;
     const context=session,owner=scope();
     if(!owner)return;
-    if(!offline&&navigator.onLine&&!live(editor)&&!entries().some(r=>!r.blocked))return;
+    if(!offline&&navigator.onLine&&!live(editor)&&!window.SOMForms?.active()&&!entries().some(r=>!r.blocked))return;
     checking=true;
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),4200);
     try{
@@ -169,7 +170,7 @@
   window.addEventListener('pageshow',tick);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();else if(offline)capture();});
   setInterval(tick,5000);
-  window.SOMOffline={bind,changed,transport,blocked:()=>offline||!navigator.onLine,
+  window.SOMOffline={bind,changed,transport,disconnected,blocked:()=>offline||!navigator.onLine,
     start(headers,guest,transport){session={headers,guest,transport};show();return tick();},
     end(){session=null;editor=null;notice?.remove();notice=null;}};
 })();
