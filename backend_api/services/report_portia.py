@@ -43,7 +43,8 @@ or facts, summarize, merge paragraphs, convert measurements or reformat decimal 
         from ai.maritime_ai import _get_openai_client
         with _get_openai_client().with_options(timeout=75,max_retries=0) as client:
             result=client.responses.create(model='gpt-4o-mini',instructions=instructions,
-                input=json.dumps(data,ensure_ascii=False),text={'format':{'type':'json_object'}},
+                input='Return JSON with the same keys. Source JSON:\n'+json.dumps(data,ensure_ascii=False),
+                text={'format':{'type':'json_object'}},
                 temperature=0.15,max_output_tokens=8000,store=False)
         if result.status!='completed':
             raise HTTPException(502,'Respuesta incompleta de PORTIA. Intente con menos texto.')
