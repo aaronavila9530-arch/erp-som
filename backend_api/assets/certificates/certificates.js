@@ -260,6 +260,9 @@
         if(!e.target.matches("input[name], textarea[name], select[name]"))return;
         s.dirty=true;$("#cert-save-state").textContent="Cambios sin guardar";
       };
+      if(editable)window.SOMReportPortia?.mount($('#cert-back').parentElement,options,
+        ()=>window.SOMReportPortia.fields(root,'#cert-form textarea[name]:not([name*=enclosure]):not([name*=link]),#cert-form input[name=remarks],#cert-form input[name=description],#cert-form input[name=commodity]'),
+        lang=>{if(lang&&$('#bunker-language'))$('#bunker-language').value=lang;});
       function snapshot(submit=false) {
         // Snapshot before disabling controls; disabled fields are omitted by FormData.
         const fields={};

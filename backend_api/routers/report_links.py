@@ -198,6 +198,16 @@ def open_link(pair=Depends(guest),conn=Depends(get_db)):
     return dict(link=link,boot=boot)
 
 
+@router.post('/guest/portia-text')
+def guest_portia(body: cert.Proposal,pair=Depends(guest),conn=Depends(get_db)):
+    link,ctx=pair
+    if not link['editable'] or link['target']=='tally':
+        raise HTTPException(403)
+    event(conn,link,'PORTIA')
+    conn.commit()
+    return cert.propose(body,ctx)
+
+
 @router.get('/guest/report')
 def detail(pair=Depends(guest),conn=Depends(get_db)):
     link,ctx=pair

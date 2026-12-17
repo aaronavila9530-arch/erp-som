@@ -11,7 +11,7 @@
     return response;
   };
   const load=src=>new Promise((resolve,reject)=>{
-    const script=document.createElement('script');script.src=src+'?v=cargo1';script.onload=resolve;script.onerror=reject;document.head.append(script);
+    const script=document.createElement('script');script.src=src+'?v=portia1';script.onload=resolve;script.onerror=reject;document.head.append(script);
   });
   try{
     const response=await request('');
@@ -51,6 +51,10 @@
       }
       await SOMTally.mount(root,{...api,getJSON:path=>send('GET',path),sendJSON:send,postJSON:()=>Promise.reject(Error('Acción no permitida.'))});
       return;
+    }
+    if(link.editable){
+      await load('/som/report-portia.js');
+      api.portia=body=>request('/portia-text',{method:'POST',body:JSON.stringify(body)});
     }
     if(family==='draft')await load(prefix+'/assets/draft-calculator.js');
     if(family==='mci'||family==='cert'){

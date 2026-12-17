@@ -98,6 +98,11 @@
       bind('history',history);bind('questions',()=>{view='questions';render();});bind('agenda',()=>{view='agenda';render();});
       $('[data-export]').onchange=run(async e=>{const kind=e.target.value;e.target.value='';if(!kind)return;if(dirty)throw Error('Guarda los cambios antes de exportar la version del servidor.');download(await request(`/${current.report.id}/export/${kind}`,'GET',undefined,true),`LOGRA_${current.report.id}.${kind}`);});
       if(view==='agenda')renderAgenda();else renderQuestions(gs);
+      if(boot.permissions.edit)window.SOMReportPortia?.mount($('.lw-editor-head .lw-actions'),api,
+        ()=>[...Object.values(answers).flatMap(a=>(a.bullets||[]).map((_,i)=>({
+          label:(a.question_text||a.item_key)+' · '+(i+1),read:()=>a.bullets[i],write:value=>{a.bullets[i]=value;}
+        }))),{label:'Notas',read:()=>notes,write:value=>{notes=value;}}],
+        ()=>{changed();render();});
       lockPermissions();saveState();
     }
     function saveState(){const n=$('[data-save-state]');if(n)n.textContent=saving?'Guardando...':dirty?conflict?'Conflicto pendiente':'Cambios pendientes':'Guardado';}

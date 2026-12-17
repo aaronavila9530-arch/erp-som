@@ -419,7 +419,10 @@
       if(dirty()&&!conflict)await flush();
       } finally {switching=false;controls();if(current)$('#tallyProject').value=current.id;}
     }
-    async function refreshBootstrap() {boot=await api.getJSON('/tally/bootstrap');}
+    async function refreshBootstrap() {
+      boot=await api.getJSON('/tally/bootstrap');
+      if(boot.editable&&!boot.restricted&&api.headers)window.SOMReportPortia?.scratch(root.querySelector('.tally-toolbar .tally-actions'),api);
+    }
     function projectOptions() {$('#tallyProject').innerHTML='<option value="">Seleccionar proyecto</option>'+boot.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''); if(current)$('#tallyProject').value=current.id;}
     async function chooseProject(id) {
       if(!await flush()){$('#tallyProject').value=current?.id||'';return;}

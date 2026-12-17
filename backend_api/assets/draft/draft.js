@@ -115,6 +115,7 @@
       root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>showPanel(b.dataset.tab));
       showPanel(previousPanel??(layouts?String(sections.findIndex(g=>g.name==='Draft')):'0'));
       $('#draft-form').onsubmit=e=>e.preventDefault();
+      if(editable)window.SOMReportPortia?.scratch($('#draft-save').parentElement,options);
       if(editable)window.SOMOffline?.bind($('#draft-form'),'/informes/draft/'+record.id,changes,()=>s.dirty,
         result=>{s.cancelCalculation?.();editor(result);},()=>s.busy);
       let calculationTimer,calculationSequence=0,calculating=false;

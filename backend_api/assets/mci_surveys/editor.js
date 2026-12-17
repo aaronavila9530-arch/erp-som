@@ -111,6 +111,10 @@
       $('#mci-form .cert-tools').append(languageLabel);
       const setLanguage=value=>{if(c.language===value)return;c.language=value;languageSelect.value=value;$('#mci-form').lang=value.toLowerCase();root.querySelectorAll('[aria-label="PORTIA language"]').forEach(el=>el.value=value);if(editable)mark();};
       languageSelect.onchange=()=>setLanguage(languageSelect.value);
+      const portia=window.SOMReportPortia;
+      const openPortia=editable&&portia?.mount($('#mci-form .cert-tools'),opts,
+        ()=>portia.fields(root,'#mci-form textarea[data-block],#mci-form input[name=report_type],#mci-form input[name=cargo],#mci-form input[name=title]'),
+        language=>{if(language)setLanguage(language);});
       $('#mci-form').lang=c.language.toLowerCase();
       if(opts.kind==='crane'&&row.id)window.SOMPortAttachments($('#mci-form'),{url:`/informes/mci-surveys/${row.id}/bundle`,getLanguage:()=>c.language,filename:'Crane_Inspection_complete.pdf',headers:opts.headers,run,dirty:()=>s.dirty,signal:s.abort.signal});
       function sections(){
@@ -134,6 +138,13 @@
         const enclosureEditor=root.querySelector('[data-add="enclosure"]')?.closest('.mci-text-section');
         if(enclosureEditor)enclosureEditor.innerHTML=`<label for="mci-picture-link">Picture link</label><input id="mci-picture-link" type="text" inputmode="url" autocomplete="off" spellcheck="false" data-block="enclosure" data-index="0" maxlength="30000" placeholder="https://" value="${esc(c.sections.enclosure.blocks[0].text)}" style="display:block;box-sizing:border-box;width:100%;max-width:560px;min-height:40px;margin:6px 0 0">`;
         root.querySelectorAll('[data-block]').forEach(t=>t.oninput=()=>{c.sections[t.dataset.block].blocks[+t.dataset.index].text=t.value;mark();});
+        if(openPortia)root.querySelectorAll('textarea[data-block]').forEach(t=>{
+          const b=document.createElement('button');b.type='button';b.textContent='PORTIA · Traducir o mejorar';
+          b.style.cssText='width:auto;max-width:100%;justify-self:start;margin-top:4px';
+          b.onclick=()=>openPortia(t);
+          t.closest('label').after(b);
+          b.style.gridColumn='1';b.style.gridRow='2';
+        });
         root.querySelectorAll('[data-add]').forEach(b=>{
           b.disabled=c.sections[b.dataset.add].blocks.length>=limit(b.dataset.add);
           b.onclick=()=>{if(c.sections[b.dataset.add].blocks.length>=limit(b.dataset.add))return;c.sections[b.dataset.add].blocks.push({text:''});mark();sections();};

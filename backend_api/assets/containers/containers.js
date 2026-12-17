@@ -104,6 +104,11 @@
           return `<label>${esc(f.label)}<input type="${type}" ${attrs} value="${esc(value)}" ${type === 'datetime-local' ? 'step="60"' : 'maxlength="2000"'}></label>`;
         }).join('')}</div><footer class="cw-section-footer"><button type="button" data-action="previous" ${sectionIndex === 0 ? 'disabled' : ''}>Anterior</button><span>${sectionIndex+1} / ${boot.sections.length}</span><button type="button" data-action="next" ${sectionIndex === boot.sections.length-1 ? 'disabled' : ''}>Siguiente</button></footer></form></div>`;
       $('.cw-fields').onsubmit = event => event.preventDefault();
+      if(editable)window.SOMReportPortia?.mount($('.cw-editor-toolbar'),api,
+        ()=>boot.sections.flatMap(group=>group.fields.filter(f=>f.type==='textarea'&&!/link|enclosure/.test(f.key)).map(f=>({
+          label:group.title+' · '+f.label,read:()=>formValues[f.key],limit:30000,
+          write:value=>{formValues[f.key]=value;}
+        }))),()=>{dirty=true;renderEditor();window.SOMOffline?.changed();});
       root.querySelectorAll('[data-field]').forEach(input => input.oninput = () => { readInputs(); dirty = Object.keys(changedFields()).length > 0; });
       root.querySelectorAll('[data-section]').forEach(button => button.onclick = () => { readInputs(); sectionIndex = Number(button.dataset.section); renderEditor(); });
       const action = (name, fn) => { const button = $(`[data-action="${name}"]`); if (button) button.onclick = run(fn); };

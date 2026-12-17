@@ -16,6 +16,7 @@ from services.certificate_web_fields import TYPES
 from services.grain_web_fields import SPEC as GRAIN_SPEC
 from services.vessel_web_fields import VESSEL_TYPES
 from services.bunker_web_fields import SPEC as BUNKER_SPEC
+from services.report_portia import Proposal, propose
 
 WEB_TYPES = {**TYPES, "grain": GRAIN_SPEC, **VESSEL_TYPES, "bunker": BUNKER_SPEC}
 
@@ -132,6 +133,11 @@ def assist_access(x_user: str | None = Header(default=None), x_role: str | None 
     finally:
         release_conn(conn)
     return access(user=user, x_company_code=x_company_code)
+
+
+@router.post('/portia-text')
+def portia_text(body: Proposal, ctx=Depends(assist_access)):
+    return propose(body,ctx)
 
 
 @router.post("/grain-assist")
