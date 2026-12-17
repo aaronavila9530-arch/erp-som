@@ -9,6 +9,18 @@ class Cursor:
     def fetchone(self): return self.existing
 
 class SelectionTests(unittest.TestCase):
+    def test_pre_discharge(self):
+        for label in ('PRE DISCHARGING', 'Pre-Discharge Survey', 'Predischarging', 'CARGO DISCHARGE SUPERVISION'):
+            self.assertTrue(matches(dict(tipo='Buque',operacion=label),'cargo'))
+        self.assertFalse(matches(dict(operacion='Discharge supervision'),'cargo'))
+        c=Cursor([])
+        available(c,'MCI-CR','cargo')
+        self.assertIn("s.estado='Confirmado'",c.calls[0][0])
+        for company,kind in [('MCI-CR','draft'),('MSL-CR','cargo_condition')]:
+            c=Cursor([])
+            available(c,company,kind)
+            self.assertNotIn("s.estado='Confirmado'",c.calls[0][0])
+
     def test_combined(self):
         row=dict(operacion='OFF Hire bunker & Condition - Draft Survey',tipo='Buque')
         for kind in ('draft','bunker','condition'): self.assertTrue(matches(row,kind))

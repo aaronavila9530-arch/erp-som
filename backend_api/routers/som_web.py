@@ -1470,7 +1470,7 @@ def som_web_home() -> HTMLResponse:
   <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
   <script src="/som/offline.js?v=2"></script>
   <script src="/som/forms.js?v=1"></script>
-  <script src="/report-links/assets/admin.js"></script>
+  <script src="/report-links/assets/admin.js?v=cargo1"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
   <script src="/som/tally-assets/tally.js?v=20261022-4"></script>
@@ -1483,7 +1483,7 @@ def som_web_home() -> HTMLResponse:
   <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261210-excel-native-1">
   <script src="/informes/draft/assets/draft-calculator.js?v=20261211-local-1"></script>
   <script src="/informes/draft/assets/draft.js?v=offline1"></script>
-  <script src="/informes/mci-surveys/editor.js?v=offline1"></script>
+  <script src="/informes/mci-surveys/editor.js?v=cargo1"></script>
   <link rel="stylesheet" href="/comercial/web/assets/comercial.css?v={asset_version}">
   <script src="/comercial/web/assets/comercial.js?v={asset_version}"></script>
   <link rel="stylesheet" href="/som/admin-assets/admin.css?v={asset_version}">

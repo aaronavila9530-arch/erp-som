@@ -11,7 +11,7 @@
     return response;
   };
   const load=src=>new Promise((resolve,reject)=>{
-    const script=document.createElement('script');script.src=src+'?v=offline1';script.onload=resolve;script.onerror=reject;document.head.append(script);
+    const script=document.createElement('script');script.src=src+'?v=cargo1';script.onload=resolve;script.onerror=reject;document.head.append(script);
   });
   try{
     const response=await request('');

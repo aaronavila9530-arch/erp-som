@@ -52,10 +52,19 @@
       shell('create',`<form class="cert-tools" id="mci-service-search"><input name="q" placeholder="Buque, cliente, informe o puerto" aria-label="Buscar servicios" value="${esc(q)}"><button>Buscar</button></form><div class="cert-scroll"><table><thead><tr><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto / fecha</th><th></th></tr></thead><tbody>${d.data.map((r,i)=>`<tr><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}<div>${esc(String(r.fecha_inicio||'').slice(0,10))}</div></td><td><button data-service="${i}">Crear informe</button></td></tr>`).join('')||'<tr><td colspan="5">No hay servicios de este tipo pendientes de crear.</td></tr>'}</tbody></table></div><button data-prev ${!offset?'disabled':''}>Anterior</button><button data-next ${!d.more?'disabled':''}>Siguiente</button>`);
       $('#mci-service-search').onsubmit=e=>{e.preventDefault();run(()=>services(new FormData(e.target).get('q')));};
       $('[data-prev]').onclick=()=>run(()=>services(q,Math.max(0,offset-50)));$('[data-next]').onclick=()=>run(()=>services(q,offset+50));
-      root.querySelectorAll('[data-service]').forEach(b=>b.onclick=()=>{const v=d.data[+b.dataset.service];editor({data:{service_id:v.consec,kind:opts.kind,report_number:v.num_informe,vessel:v.buque_contenedor,requested_by:v.cliente,location:[v.puerto,v.pais].map(x=>String(x||'').trim()).filter(Boolean).join(', '),content:{hierarchy_version:2,report_status:'Draft',sections:{}}}});s.dirty=true;});
+      root.querySelectorAll('[data-service]').forEach(b=>{
+        const service=d.data[+b.dataset.service];
+        if(!service.num_informe)b.textContent='Iniciar servicio';
+        b.onclick=()=>run(async()=>{
+          const v=opts.kind==='cargo'?await startCargo(service,request):service;
+          if(!v||!live())return;
+          editor({data:{service_id:v.consec,kind:opts.kind,report_number:v.num_informe,vessel:v.buque_contenedor,requested_by:v.cliente,location:[v.puerto,v.pais].map(x=>String(x||'').trim()).filter(Boolean).join(', '),content:{hierarchy_version:2,report_status:'Draft',sections:{}}}});
+          s.dirty=true;
+        });
+      });
     }
     function editor(payload){
-      const fields=s.boot.fields||defaultFields;
+      const fields=opts.kind==='cargo'?{report_type:'Título del informe / Report title',...defaultFields}:s.boot.fields||defaultFields;
       if(!live())return;const row=payload.data,c=structuredClone(row.content),editable=row.id?s.boot.permissions.edit&&row.status!=='Approved':s.boot.permissions.create;
       c.sections ||= {};
       c.crane_checks ||= {};
@@ -64,6 +73,7 @@
       c.hierarchy_version=2;
       c.language ||= 'EN';
       shell(row.id?'review':'create',`<p><strong>${esc(row.report_number)}</strong> · ${esc(row.vessel)} · ${esc(row.requested_by)}</p><form id="mci-form" lang="en"><div class="cert-tools">${editable?'<button type="submit">Save draft</button><button type="button" data-submit>Submit for review</button>':''}${row.id?'<button type="button" data-export="word">Word</button><button type="button" data-export="pdf">PDF</button>':''}${row.id&&s.boot.permissions.approve?'<button type="button" data-status="Approved">Approve</button><button type="button" data-status="Rejected">Reject</button>':''}<span id="mci-save-state" role="status"></span></div><fieldset ${!editable?'disabled':''}><div class="cert-fields"><label>Location<input id="mci-location" readonly value="${esc(row.location||'')}" placeholder="Not set in the linked service"></label>${Object.entries(fields).map(([k,label])=>`<label>${label}<input name="${k}" type="${k==='issue_date'?'date':k.startsWith('period_')?'datetime-local':'text'}" value="${esc(c[k]||'')}" maxlength="${k==='cargo'?3000:1000}"></label>`).join('')}</div><div id="mci-sections"></div></fieldset></form>`);
+      if(opts.kind==='cargo')$('#mci-form [name=report_type]').placeholder='Cargo Condition Survey / Pre Discharging Survey';
       if(row.source_filename){
         const original=document.createElement('button');original.type='button';original.textContent='Original Word';
         original.onclick=()=>run(async()=>{const r=await fetchBounded(`/informes/mci-surveys/${row.id}/original`,{headers:opts.headers()});if(!r.ok)throw Error('Original unavailable');const url=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=url;a.download=row.source_filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);});
@@ -161,5 +171,14 @@
     }
     shell('review','');await run(async()=>{s.boot=await request('/informes/mci-surveys/bootstrap?kind='+encodeURIComponent(opts.kind));if(!s.boot.ready){shell('review','<p>This module is not enabled yet.</p>');return;}if(opts.sharedId)editor(await request('/informes/mci-surveys/'+opts.sharedId));else await list();});
   }
-  window.SOMMCISurveys={mount,canLeave,destroy};
+  async function startCargo(v,request){
+    if(v.num_informe)return v;
+    if(!v.fecha_inicio||!v.hora_inicio)throw Error('Complete la fecha y hora en Servicios antes de iniciar.');
+    const fecha_inicio=String(v.fecha_inicio).slice(0,10),hora_inicio=String(v.hora_inicio);
+    if(!confirm('¿Pasar '+v.buque_contenedor+' · '+v.cliente+' a En Operación y asignar un consecutivo con inicio '+fecha_inicio+' '+hora_inicio+'?'))return null;
+    const data=await request('/servicios/confirmar/'+encodeURIComponent(v.consec),'PUT',{fecha_inicio,hora_inicio,from_cargo_picker:true});
+    if(!data.num_informe)throw Error('No se obtuvo el consecutivo. Consulte Servicios.');
+    return {...v,num_informe:data.num_informe};
+  }
+  window.SOMMCISurveys={mount,canLeave,destroy,startCargo};
 })();

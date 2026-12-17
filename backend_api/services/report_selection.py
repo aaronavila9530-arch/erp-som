@@ -14,7 +14,7 @@ PATTERNS = {
     'port_captancy': r'port\s*capt|supercargo',
     'crane': r'crane|grua',
     'condition': r'vessel.*condition|condition.*vessel|hire.*condition|condition.*value|\bc&v\b',
-    'cargo': r'cargo.*(?:condi|damage|inspection|contamin)|(?:damage|wet).*cargo|outturn|outrun',
+    'cargo': r'cargo.*(?:condi|damage|inspection|contamin)|(?:damage|wet).*cargo|outturn|outrun|\bpre[\s_-]*discharg(?:e|ing)\b|\bcargo\s+discharg(?:e|ing)\s+supervision\b',
     'vessel': r'\bp\s*&\s*i\b|vessel.*survey|weather|wheather|mooring|morring|damage investigation',
     'container': r'container|contenedor|reefer|iso tank',
     'grain': r'sampl|muest',
@@ -87,12 +87,16 @@ def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
     if kind=='bunker':
         extra += bunker_filter(certificate)
         params.append(certificate)
+    numbered = """NULLIF(TRIM(s.num_informe),'') IS NOT NULL
+        AND (SELECT COUNT(*) FROM servicios other WHERE other.num_informe=s.num_informe)=1"""
+    if company=='MCI-CR' and generic_kind=='cargo':
+        numbered = f"""(({numbered}) OR (s.estado='Confirmado' AND s.tipo='Buque'
+            AND NULLIF(TRIM(s.num_informe),'') IS NULL))"""
     params.append('%'+q+'%')
     cur.execute(f'''SELECT s.consec,s.num_informe,s.cliente,s.buque_contenedor,s.tipo,
-        s.operacion,s.detalle,s.continente,s.pais,s.puerto,s.contacto,s.fecha_inicio
+        s.operacion,s.detalle,s.continente,s.pais,s.puerto,s.contacto,s.fecha_inicio,s.hora_inicio,s.estado
         FROM servicios s WHERE COALESCE(NULLIF(TRIM(s.company_code),''),'MSL-CR')=%s
-        AND NULLIF(TRIM(s.num_informe),'') IS NOT NULL
-        AND (SELECT COUNT(*) FROM servicios other WHERE other.num_informe=s.num_informe)=1
+        AND {numbered}
         AND NOT EXISTS(SELECT 1 FROM {table} r WHERE r.{number}=s.num_informe {extra})
         AND CONCAT_WS(' ',s.num_informe,s.cliente,s.buque_contenedor,s.operacion,s.puerto) ILIKE %s
         ORDER BY s.fecha_inicio DESC NULLS LAST,s.consec DESC''', params)

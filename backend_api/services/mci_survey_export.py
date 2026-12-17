@@ -67,7 +67,8 @@ def build_word(row):
     add(clone('PROFESSIONAL TECHNICAL REPORT'))
     add(clone('M/V LINA AKSOY', row['vessel']))
     report_type = {'vessel':'Vessel Survey', 'condition':'Vessel Condition Survey', 'cargo':'Cargo Condition Survey', 'logistics':'Logistics Supervision', 'port_captancy':'Port Captancy', 'crane':'Crane Inspections'}.get(row.get('kind'), 'Survey Report')
-    add(clone('Multiple mooring-line failures during bulk cargo discharge\nBerth No. 4 - Puerto Caldera, Costa Rica', tr(report_type)+'\n'+row.get('location', content.location)))
+    heading = content.report_type.strip() if row.get('kind') == 'cargo' else ''
+    add(clone('Multiple mooring-line failures during bulk cargo discharge\nBerth No. 4 - Puerto Caldera, Costa Rica', (heading or tr(report_type))+'\n'+row.get('location', content.location)))
     table = deepcopy(source.tables[0]._tbl)
     localize_template(table, content.language)
     values = [row['requested_by'], f"{row['vessel']} / IMO {content.imo}", content.length_and_tonnage,

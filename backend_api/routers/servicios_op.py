@@ -186,6 +186,7 @@ def _assign_new_global_report_number(
     company: str,
     fecha_inicio: str,
     hora_inicio: str,
+    from_cargo_picker: bool = False,
 ) -> str:
     fecha_dt = _parse_service_date(fecha_inicio)
     date_suffix = f"-{fecha_dt.strftime('%d%m')}-{fecha_dt.strftime('%Y')}"
@@ -214,6 +215,8 @@ def _assign_new_global_report_number(
             FROM next_num
             WHERE s.consec = %s
               AND s.company_code = %s
+              AND (NOT %s OR (s.estado='Confirmado' AND NULLIF(TRIM(s.num_informe),'') IS NULL
+                   AND s.fecha_inicio::date=%s::date AND NULLIF(s.hora_inicio::text,'')::time=%s::time))
             RETURNING s.num_informe
         )
         SELECT num_informe FROM updated
@@ -226,10 +229,13 @@ def _assign_new_global_report_number(
             date_suffix,
             consec,
             company,
+            from_cargo_picker, fecha_inicio, hora_inicio,
         ),
         fetch=True,
     )
 
+    if not rows and from_cargo_picker:
+        raise HTTPException(409, "El servicio cambió. Actualice el selector antes de iniciar.")
     if not rows:
         raise HTTPException(404, "Servicio no encontrado")
 
@@ -739,6 +745,9 @@ def confirmar_servicio(consec: int, data: dict, x_company_code: str | None = Hea
             raise HTTPException(404, "Servicio no encontrado")
 
         num_existente = row[0][0]
+        from_picker = data.get("from_cargo_picker") is True
+        if from_picker and (company != 'MCI-CR' or num_existente):
+            raise HTTPException(409, "Actualice el selector antes de iniciar.")
 
         # --------------------------------------------------
         # 3. Si ya tiene consecutivo → solo actualizar estado
@@ -773,6 +782,7 @@ def confirmar_servicio(consec: int, data: dict, x_company_code: str | None = Hea
             company=company,
             fecha_inicio=fecha_inicio,
             hora_inicio=hora_inicio,
+            from_cargo_picker=from_picker,
         )
 
         return {

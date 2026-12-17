@@ -24,6 +24,7 @@ window.reportLinks=async function(send,headers,company){
   <label>Buscar informe<input id="q" maxlength="150" placeholder="Número, buque o nombre"></label>
   <div style="align-self:end"><button type="button" id="prev">Anterior</button> <button type="button" id="next">Siguiente</button></div>
   <label class="full">Informe específico<select id="rid" required></select></label>
+  <button id="prepare" type="button" hidden>Crear borrador</button>
   <label>Tipo de destinatario<select id="category"><option>Empleado</option><option>Proveedor</option><option>Surveyor</option></select></label>
   <label>Buscar por nombre o código<input id="filterRecipient" autocomplete="off" type="search"></label>
   <label>Destinatario<select id="recipient" required></select></label>
@@ -67,19 +68,65 @@ window.reportLinks=async function(send,headers,company){
   $('#category').onchange=loadPeople;
   $('#filterRecipient').oninput=filterPeople;
   $('form').addEventListener('input',()=>$('#out').hidden=true);
+  const prepare=$('#prepare'),submit=$('button[type=submit]');
+  let pending=new Map();
+  async function request(url,method='GET',body){
+    const res=await send(url,{method,headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const payload=await res.json();
+    if(!res.ok)throw Error(typeof payload.detail==='string'?payload.detail:'No se pudo preparar el informe.');
+    return payload;
+  }
+  function selection(){
+    const service=pending.get($('#rid').value);
+    prepare.hidden=!service;
+    prepare.textContent=service?.num_informe?'Crear borrador':'Iniciar servicio';
+    submit.disabled=!!service;
+    $('#out').hidden=true;
+  }
+  $('#rid').onchange=selection;
+  prepare.onclick=async()=>{
+    const v=pending.get($('#rid').value);
+    if(!v||$('#kind').value!=='mci:cargo')return;
+    dialog.inert=true;
+    try{
+      let row;
+      if(!v.num_informe){
+        if(!await window.SOMMCISurveys.startCargo(v,request))return;
+      }else{
+        if(!confirm('¿Crear el borrador Cargo Condition para '+v.buque_contenedor+' · '+v.num_informe+'?'))return;
+        row=await request('/informes/mci-surveys','POST',{kind:'cargo',service_id:v.consec,content:{hierarchy_version:2,report_status:'Draft',sections:{}}});
+      }
+      offset=0;$('#q').value=row?v.num_informe:v.buque_contenedor;
+      await search();
+      $('#rid').value=row?String(row.data.id):'service:'+v.consec;
+      selection();
+    }catch(e){fail(e);}finally{dialog.inert=false;}
+  };
   async function search(){
     const id=++seq;
+    pending.clear();prepare.hidden=true;submit.disabled=false;
     $('#rid').replaceChildren(new Option('Selecciona un informe',''));
     $('#prev').disabled=$('#next').disabled=true;
     try{
       const rows=await call('/search?'+new URLSearchParams({target:$('#kind').value,q:$('#q').value,offset}));
       if(id!==seq)return;
       rows.forEach(r=>$('#rid').add(new Option(r.label,r.id)));
-      if(!rows.length)$('#rid').options[0].textContent='Sin resultados';
-      $('#prev').disabled=!offset;$('#next').disabled=rows.length<50;
+      let more=false;
+      if($('#kind').value==='mci:cargo'){
+        const services=await request('/informes/certificates/services?'+new URLSearchParams({kind:'cargo',q:$('#q').value,offset}));
+        if(id!==seq)return;
+        more=services.more;
+        for(const v of services.data){
+          const key='service:'+v.consec;
+          pending.set(key,v);
+          $('#rid').add(new Option([v.num_informe||'Confirmado',v.buque_contenedor,v.cliente,v.operacion,'Sin informe'].join(' · '),key));
+        }
+      }
+      if(!rows.length&&!pending.size)$('#rid').options[0].textContent='Sin resultados';
+      $('#prev').disabled=!offset;$('#next').disabled=!more&&rows.length<50;
     }catch(e){fail(e);}
   }
-  $('#kind').onchange=$('#q').oninput=()=>{seq++;offset=0;$('#rid').replaceChildren();clearTimeout(timer);timer=setTimeout(search,200);};
+  $('#kind').onchange=$('#q').oninput=()=>{seq++;offset=0;$('#rid').replaceChildren();selection();clearTimeout(timer);timer=setTimeout(search,200);};
   $('#prev').onclick=()=>{offset=Math.max(0,offset-50);search();};
   $('#next').onclick=()=>{offset+=50;search();};
   $('#unit').onchange=()=>{
@@ -108,7 +155,8 @@ window.reportLinks=async function(send,headers,company){
   }
   $('#out button').onclick=async()=>{try{await navigator.clipboard.writeText($('#out input').value);$('#out button').textContent='Copiado';}catch{$('#out input').select();}};
   $('form').onsubmit=async e=>{
-    e.preventDefault();$('button[type=submit]').disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
+    e.preventDefault();if(pending.has($('#rid').value))return;
+    $('button[type=submit]').disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
     try{
       const unit=Number($('#unit').value),end=unit?new Date(Date.now()+unit*Number($('#hours').value)):new Date($('#until').value);
       const result=await call('','POST',{target:$('#kind').value,q:$('#q').value,offset,rid:Number($('#rid').value),category:$('#category').value,recipient_code:$('#recipient').value,editable:$('#mode').value==='edit',expires_at:end.toISOString()});
