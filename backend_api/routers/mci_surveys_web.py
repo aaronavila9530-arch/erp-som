@@ -70,14 +70,17 @@ def bootstrap(kind: str = 'vessel', ctx=Depends(mci_access), conn=Depends(get_db
 @router.get('')
 def listing(kind: str, q: str = Query('', max_length=150), offset: int = Query(0, ge=0),
             ctx=Depends(mci_access), conn=Depends(get_db)):
+    from services.report_selection import vessel_alias
+    alias = '%'+vessel_alias(q)+'%' if kind=='cargo' and vessel_alias(q)!=q.strip() else None
     if kind not in ('vessel','condition','cargo','container','logistics','port_captancy','crane'):
         raise HTTPException(422, 'Tipo invalido')
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("""SELECT id,report_number,vessel,requested_by,status,updated_at,
             (SELECT s.operacion FROM servicios s WHERE s.consec=mci_generic_surveys.service_id AND s.company_code=mci_generic_surveys.company_code) AS operation FROM mci_generic_surveys
             WHERE company_code='MCI-CR' AND kind=%s
-            AND CONCAT_WS(' ',report_number,vessel,requested_by) ILIKE %s ORDER BY id DESC LIMIT 51 OFFSET %s""",
-                    (kind, '%' + q + '%', offset))
+            AND (CONCAT_WS(' ',report_number,vessel,requested_by) ILIKE %s OR vessel ILIKE %s)
+            ORDER BY id DESC LIMIT 51 OFFSET %s""",
+                    (kind, '%' + q + '%', alias, offset))
         rows = cur.fetchall()
     return dict(data=rows[:50], more=len(rows)>50)
 

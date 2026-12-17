@@ -80,10 +80,12 @@ window.reportLinks=async function(send,headers,company){
     const service=pending.get($('#rid').value);
     prepare.hidden=!service;
     prepare.textContent=service?.num_informe?'Crear borrador':'Iniciar servicio';
-    submit.disabled=!!service;
+    submit.disabled=!!service&&!service.num_informe;
+    submit.textContent=service?.num_informe?'Crear borrador y enlace':'Crear enlace';
     $('#out').hidden=true;
   }
   $('#rid').onchange=selection;
+  const createCargo=v=>request('/informes/mci-surveys','POST',{kind:'cargo',service_id:v.consec,content:{hierarchy_version:2,report_status:'Draft',sections:{}}});
   prepare.onclick=async()=>{
     const v=pending.get($('#rid').value);
     if(!v||$('#kind').value!=='mci:cargo')return;
@@ -94,7 +96,7 @@ window.reportLinks=async function(send,headers,company){
         if(!await window.SOMMCISurveys.startCargo(v,request))return;
       }else{
         if(!confirm('¿Crear el borrador Cargo Condition para '+v.buque_contenedor+' · '+v.num_informe+'?'))return;
-        row=await request('/informes/mci-surveys','POST',{kind:'cargo',service_id:v.consec,content:{hierarchy_version:2,report_status:'Draft',sections:{}}});
+        row=await createCargo(v);
       }
       offset=0;$('#q').value=row?v.num_informe:v.buque_contenedor;
       await search();
@@ -155,14 +157,29 @@ window.reportLinks=async function(send,headers,company){
   }
   $('#out button').onclick=async()=>{try{await navigator.clipboard.writeText($('#out input').value);$('#out button').textContent='Copiado';}catch{$('#out input').select();}};
   $('form').onsubmit=async e=>{
-    e.preventDefault();if(pending.has($('#rid').value))return;
-    $('button[type=submit]').disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
+    e.preventDefault();if(dialog.inert||submit.disabled)return;
+    const service=pending.get($('#rid').value);
+    if(service&&(!service.num_informe||$('#kind').value!=='mci:cargo'))return;
+    dialog.inert=true;submit.disabled=true;$('[role=alert]').textContent='';$('#out').hidden=true;
     try{
       const unit=Number($('#unit').value),end=unit?new Date(Date.now()+unit*Number($('#hours').value)):new Date($('#until').value);
+      if(!(end.getTime()>Date.now()))throw Error('Revise la fecha de vencimiento.');
+      if(service){
+        submit.textContent='Creando borrador…';
+        const row=await createCargo(service);
+        if(!row.data?.id||row.data.report_number!==service.num_informe)throw Error('Verifique el informe antes de compartirlo.');
+        offset=0;$('#q').value=service.num_informe;
+        $('#rid').replaceChildren(new Option(service.num_informe+' · '+service.buque_contenedor+' · '+service.cliente+' · Draft',row.data.id));
+        pending.clear();prepare.hidden=true;
+      }
+      submit.textContent='Creando enlace…';
       const result=await call('','POST',{target:$('#kind').value,q:$('#q').value,offset,rid:Number($('#rid').value),category:$('#category').value,recipient_code:$('#recipient').value,editable:$('#mode').value==='edit',expires_at:end.toISOString()});
       $('#out input').value=location.origin+result.path;$('#out').hidden=false;$('#out button').textContent='Copiar enlace';
       render((await call()).links);
-    }catch(e){fail(e);}finally{$('button[type=submit]').disabled=false;}
+    }catch(e){fail(e);}finally{
+      dialog.inert=false;submit.disabled=false;
+      submit.textContent=pending.has($('#rid').value)?'Crear borrador y enlace':'Crear enlace';
+    }
   };
   render(data.links);search();loadPeople();
 };

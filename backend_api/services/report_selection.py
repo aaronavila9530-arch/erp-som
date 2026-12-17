@@ -76,6 +76,12 @@ def bunker_filter(certificate):
     return " AND REPLACE(REGEXP_REPLACE(UPPER(TRIM(REPLACE(COALESCE(r.certificate,''),'_',' '))),' CERTIFICATE$',''),' ','_')=%s"
 
 
+def vessel_alias(q):
+    # Keep literal matches too: the alternate spelling only searches vessel names.
+    return re.sub(r'(?i)\bfav(?:olus|ulous)?\b',
+                  lambda m: 'fab' if len(m[0]) == 3 else 'fabulous', q.strip())
+
+
 def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
     table, number, generic_kind = storage(kind, company)
     extra = ' AND r.company_code=%s' if table in ('mci_generic_surveys','draft_web_reports') else ''
@@ -93,12 +99,16 @@ def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
         numbered = f"""(({numbered}) OR (s.estado='Confirmado' AND s.tipo='Buque'
             AND NULLIF(TRIM(s.num_informe),'') IS NULL))"""
     params.append('%'+q+'%')
+    alias_sql=''
+    if company=='MCI-CR' and generic_kind=='cargo' and vessel_alias(q)!=q.strip():
+        alias_sql=' OR s.buque_contenedor ILIKE %s'
+        params.append('%'+vessel_alias(q)+'%')
     cur.execute(f'''SELECT s.consec,s.num_informe,s.cliente,s.buque_contenedor,s.tipo,
         s.operacion,s.detalle,s.continente,s.pais,s.puerto,s.contacto,s.fecha_inicio,s.hora_inicio,s.estado
         FROM servicios s WHERE COALESCE(NULLIF(TRIM(s.company_code),''),'MSL-CR')=%s
         AND {numbered}
         AND NOT EXISTS(SELECT 1 FROM {table} r WHERE r.{number}=s.num_informe {extra})
-        AND CONCAT_WS(' ',s.num_informe,s.cliente,s.buque_contenedor,s.operacion,s.puerto) ILIKE %s
+        AND (CONCAT_WS(' ',s.num_informe,s.cliente,s.buque_contenedor,s.operacion,s.puerto) ILIKE %s{alias_sql})
         ORDER BY s.fecha_inicio DESC NULLS LAST,s.consec DESC''', params)
     rows = [dict(r) for r in cur.fetchall() if matches(r, kind)
             and (kind!='bunker' or certificate in bunker_types(r))]

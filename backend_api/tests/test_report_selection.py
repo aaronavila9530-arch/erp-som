@@ -9,6 +9,12 @@ class Cursor:
     def fetchone(self): return self.existing
 
 class SelectionTests(unittest.TestCase):
+    def test_vessel_alias(self):
+        for q,alias in [('fAV','fab'),('Favolus Diva','fabulous Diva')]:
+            c=Cursor([])
+            available(c,'MCI-CR','cargo',q)
+            self.assertEqual(c.calls[0][1][-2:],['%'+q+'%','%'+alias+'%'])
+
     def test_pre_discharge(self):
         for label in ('PRE DISCHARGING', 'Pre-Discharge Survey', 'Predischarging', 'CARGO DISCHARGE SUPERVISION'):
             self.assertTrue(matches(dict(tipo='Buque',operacion=label),'cargo'))

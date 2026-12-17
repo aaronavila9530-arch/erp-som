@@ -14,9 +14,9 @@ const assert=require('node:assert/strict');
      if(url.includes('/confirmar/')){window.started=true;return Response.json({num_informe:'TEST'});}
      if(url.includes('/bootstrap'))return Response.json({permissions:{create:true,edit:true},ready:true,sections:{},groups:{}});
      if(url.includes('/services?'))return Response.json({data:window.saved?[]:[r]});
-     if(url.endsWith('/admin'))return Response.json({types:{'mci:cargo':'Cargo Condition'},links:[]});
+     if(url.endsWith('/admin'))return Response.json(opt.method==='POST'?{path:'/report-links#test'}:{types:{'mci:cargo':'Cargo Condition'},links:[]});
      if(url.includes('/search?'))return Response.json(window.saved?[{id:11,label:'TEST'}]:[]);
-     if(url.includes('/recipients'))return Response.json([]);
+     if(url.includes('/recipients'))return Response.json([{name:'Manfred',code:'MCI-test'}]);
      if(opt.method==='POST'){window.saved=true;return Response.json({data:{id:11,content:JSON.parse(opt.body).content,report_number:'TEST'}});}
      return Response.json({data:[]});
    };
@@ -34,6 +34,19 @@ const assert=require('node:assert/strict');
  await p.getByText('Crear borrador',{exact:true}).click();
  await p.waitForFunction(()=>document.querySelector('#rid').value==='11');
  assert.equal(await p.evaluate(()=>calls.length),4);
+ await p.click('#close');
+ await p.evaluate(()=>{saved=false;return reportLinks(fetch,{},'MCI-CR')});
+ await p.selectOption('#rid','service:556');
+ await p.selectOption('#recipient','MCI-test');
+ await p.selectOption('#mode','edit');await p.selectOption('#unit','86400000');
+ await p.fill('#hours','8');
+ await p.click('#shareReports button[type=submit]');
+ await p.waitForSelector('#out input');
+ const [draft,link]=await p.evaluate(()=>calls.slice(4));
+ assert.equal(draft.service_id,556);assert.equal(link.rid,11);
+ assert.equal(link.recipient_code,'MCI-test');assert.equal(link.editable,true);
+ assert.equal(Math.round((Date.parse(link.expires_at)-Date.now())/86400000),8);
+ assert.ok((await p.inputValue('#out input')).endsWith('#test'));
  console.log('Cargo picker and links OK');
  }finally{await browser.close();}
 })();

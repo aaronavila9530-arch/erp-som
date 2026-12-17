@@ -1470,7 +1470,7 @@ def som_web_home() -> HTMLResponse:
   <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
   <script src="/som/offline.js?v=2"></script>
   <script src="/som/forms.js?v=1"></script>
-  <script src="/report-links/assets/admin.js?v=cargo1"></script>
+  <script src="/report-links/assets/admin.js?v=cargo2"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
   <script src="/som/tally-assets/tally.js?v=20261022-4"></script>
