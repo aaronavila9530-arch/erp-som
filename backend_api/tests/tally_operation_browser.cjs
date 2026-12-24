@@ -24,6 +24,22 @@ async function run(){
   assert.equal(await page.evaluate(()=>SOMTally.metrics([{stowage:'con secutivo #12'}]).max),12);
   await page.getByText('LAURA DRIVER',{exact:true}).first().waitFor();
   await page.getByText('16/10/2026',{exact:true}).first().waitFor();
+  for(const [field,value] of [['guide','12345678901234567890'],['entry','09:']]){
+   const cell=page.locator('.tabulator-cell[tabulator-field="'+field+'"]').first();
+   await cell.dblclick();
+   const edit=cell.locator('input');
+   await edit.fill(value);
+   await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.activeElement.blur();
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+   });
+   await page.keyboard.type('12');
+   assert.equal(await edit.inputValue(),value+'12');
+   await edit.press('Escape');
+  }
   const dateHeader=page.locator('.tabulator-col[tabulator-field="date"]');
   const originalWidth=(await dateHeader.boundingBox()).width;
   const edge=await dateHeader.boundingBox();

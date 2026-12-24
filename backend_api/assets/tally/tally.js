@@ -69,10 +69,43 @@
     const fail = err => status(err.message || String(err),true);
     const wrap = fn => async (...args) => {try {await fn(...args);} catch(err){fail(err);}};
     const dirty = () => generation !== saved;
-    const settleEditor=()=>{const editor=$('.tabulator-editing input');if(editor)editor.blur();};
+    let suspended=null,settling=false;
+    const settleEditor=()=>{
+      const editor=$('.tabulator-editing input');
+      if(!editor)return;
+      settling=true;
+      try {
+        if(document.activeElement===editor)editor.blur();
+        else editor.dispatchEvent(new FocusEvent('blur'));
+      } finally {settling=false;suspended=null;}
+    };
     $('#tallyReload').insertAdjacentHTML('afterend','<button id="tallyResolve" hidden>Revisar cambios</button>');
     const unload = e => {settleEditor();if(dirty()){remember();e.preventDefault();e.returnValue='';}};
-    const background=()=>{if(document.visibilityState==='hidden'){settleEditor();if(dirty()){remember();flush().catch(fail);}}};
+    // Switching apps is not a confirmation of a partial time, date or catalog value.
+    function suspend(editor){
+      if(!editor||!grid||suspended?.editor===editor)return;
+      suspended={editor,start:editor.selectionStart,end:editor.selectionEnd};
+    }
+    function resume(){
+      if(!suspended||document.hidden||!document.hasFocus())return;
+      const {editor,start,end}=suspended;
+      suspended=null;
+      if(!editor.isConnected||![document.body,editor].includes(document.activeElement))return;
+      editor.focus({preventScroll:true});
+      if(start!=null)editor.setSelectionRange(start,end);
+    }
+    $('.tally-grid').addEventListener('blur',event=>{
+      if(!settling&&!event.relatedTarget&&(document.hidden||!document.hasFocus())&&event.target.matches('.tabulator-editing input')){
+        suspend(event.target);
+        event.stopImmediatePropagation();
+      }
+    },true);
+    window.addEventListener('focus',resume);
+    const background=()=>{
+      if(!document.hidden){resume();return;}
+      suspend($('.tabulator-editing input'));
+      if(dirty()){remember();flush().catch(fail);}
+    };
     document.addEventListener('visibilitychange',background);
     window.addEventListener('beforeunload',unload);
     const controls = () => {
@@ -269,7 +302,7 @@
       const editor=cell.getElement().querySelector('input,textarea');
       if(!editor)return;
       event.preventDefault();event.stopPropagation();
-      editor.value=event.key;
+      editor.value+=event.key;
       editor.dispatchEvent(new Event('input',{bubbles:true}));
       editor.focus({preventScroll:true});editor.setSelectionRange?.(editor.value.length,editor.value.length);
     }
@@ -381,6 +414,11 @@
       });
       grid.on('cellEdited',cell=>{if(cell.getField()==='plate'){const key=plateKey(cell.getValue());cell.getRow().update({plate:key,driver:driver(key)});} sessionStorage.removeItem(draftKey()+':editing');changed();});
       grid.on('historyUndo',()=>changed()); grid.on('historyRedo',()=>changed());
+      grid.on('cellEditing',cell=>queueMicrotask(()=>{
+        const input=cell.getElement().querySelector('input');
+        if(input&&input===document.activeElement&&input.selectionStart!=null)
+          input.setSelectionRange(input.value.length,input.value.length);
+      }));
       grid.on('cellEditCancelled',()=>{sessionStorage.removeItem(draftKey()+':editing');if(dirty())remember();else clearDraft();});
       await new Promise(resolve=>grid.on('tableBuilt',resolve));
       updateMetrics(rows);
@@ -516,7 +554,7 @@
       });
     }
     $('#tallyHistory').onclick=wrap(async()=>{const rows=await api.getJSON(`/tally/projects/${current.id}/history`);dialog('Historial',`<table><thead><tr><th>Fecha</th><th>Usuario</th><th>Bodega</th><th>Version</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(new Date(r.created_at).toLocaleString())}</td><td>${esc(r.performed_by)}</td><td>${r.hold??'Proyecto'}</td><td>${r.revision??'-'}</td></tr>`).join('')}</tbody></table>`);});
-    active={destroy(){settleEditor();destroyed=true;clearTimeout(timer);document.removeEventListener('visibilitychange',background);window.removeEventListener('beforeunload',unload);$('.tally-grid').removeEventListener('keydown',startTyping,true);if(grid)grid.destroy();},canLeave(){settleEditor();return !dirty()||confirm('Hay cambios pendientes. El borrador se conservara en esta pestana. Salir?');}};
+    active={destroy(){settleEditor();window.removeEventListener('focus',resume);destroyed=true;clearTimeout(timer);document.removeEventListener('visibilitychange',background);window.removeEventListener('beforeunload',unload);$('.tally-grid').removeEventListener('keydown',startTyping,true);if(grid)grid.destroy();},canLeave(){settleEditor();return !dirty()||confirm('Hay cambios pendientes. El borrador se conservara en esta pestana. Salir?');}};
     try {await refreshBootstrap();if(destroyed)return;workflow.hidden=!!boot.restricted;workflow.querySelector('[data-tally-mode="create"]').hidden=!boot.editable;projectOptions();controls();if(boot.projects.length){$('#tallyProject').value=boot.projects[0].id;await chooseProject(boot.projects[0].id);}else{$('.tally-footer').textContent='Sin proyectos';}}
     catch(err){fail(err);}
   }
