@@ -13,17 +13,37 @@ async function run(){
    return route.fulfill({contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',body:fs.readFileSync(path.join(assets,path.basename(url.pathname)))});
   });
   await page.goto('https://tally.test/');
-  await page.evaluate(async()=>{
+  await page.evaluate(async scroll=>{
+   if(scroll)window.testRows=Array.from({length:1500},(_,i)=>i+1);
    const projects=[{id:1,name:'MV LAURA',holds:[1,4],revision:0},{id:2,name:'OTHER OPERATION',holds:[1],revision:0}];
    await SOMTally.mount(document.querySelector('#app'),{user:'test',company:'TEST',headers:()=>({}),
-    getJSON:async p=>p==='/tally/bootstrap'?{projects,drivers:[],companies:['AEGRA','GUEAL','MANEJOS'],services:[],editable:true}:{revision:0,drivers:[{plate:'123',driver:p.includes('/1/sheets')?'LAURA DRIVER':'OTHER DRIVER'}],rows:[80,79,78,81,77].map(n=>({id:crypto.randomUUID(),stowage:String(n),plate:'123',date:'2026-10-16'}))},
+    getJSON:async p=>p==='/tally/bootstrap'?{projects,drivers:[],companies:['AEGRA','GUEAL','MANEJOS'],services:[],editable:true}:{revision:0,drivers:[{plate:'123',driver:p.includes('/1/sheets')?'LAURA DRIVER':'OTHER DRIVER'}],rows:(window.testRows||[80,79,78,81,77]).map(n=>({id:crypto.randomUUID(),stowage:String(n),plate:'123',date:'2026-10-16'}))},
     sendJSON:async(method,path,body)=>{window.saveAttempts=(window.saveAttempts||0)+1;if(window.failNextSave){window.failNextSave=false;throw Error('Sin conexion');}window.savedRows=body.rows;return {revision:1};},postJSON:async()=>({})});
-  });
+  },!!process.env.TALLY_SCROLL);
   assert.deepEqual(await page.evaluate(()=>SOMTally.metrics([80,79,78,81,77].map(n=>({id:String(n),stowage:String(n)})))),{count:5,max:81,missing:76,duplicates:0,invalid:0});
   assert.deepEqual(await page.evaluate(()=>SOMTally.metrics([{stowage:'1'},{stowage:'1'},{stowage:'3'},{plate:'123'},{}])),{count:4,max:3,missing:1,duplicates:1,invalid:1});
   assert.equal(await page.evaluate(()=>SOMTally.metrics([{stowage:'con secutivo #12'}]).max),12);
   await page.getByText('LAURA DRIVER',{exact:true}).first().waitFor();
   await page.getByText('16/10/2026',{exact:true}).first().waitFor();
+  if(process.env.TALLY_SCROLL){
+   const holder=page.locator('.tabulator-tableholder');
+   const guide=page.locator('.tabulator-cell[tabulator-field="guide"]').first();
+   await guide.dblclick();
+   await guide.locator('input').fill('123456789012345');
+   const position=()=>holder.evaluate(h=>[h.scrollTop,h.scrollLeft,document.activeElement.tagName,h.querySelector('.tabulator-range-only-cell-selected')?.getAttribute('tabulator-field')]);
+   console.log(await position());
+   await page.keyboard.press('ArrowDown');
+   console.log(await position());
+   assert.equal(await guide.textContent(),'123456789012345');
+   assert.equal(await page.locator('.tabulator-range-only-cell-selected').evaluate(c=>c.parentElement.previousElementSibling?.querySelector('[tabulator-field="guide"]').textContent),'123456789012345');
+   await holder.hover();
+   for(const [x,y] of [[0,400],[300,0],[0,2400],[0,-2800]]){
+    await page.mouse.wheel(x,y);await page.waitForTimeout(150);console.log(await position());
+   }
+   await page.waitForTimeout(600);
+   assert.deepEqual((await position()).slice(0,2),[0,300]);
+   assert.deepEqual(errors,[]);return;
+  }
   for(const [field,value] of [['guide','12345678901234567890'],['entry','09:']]){
    const cell=page.locator('.tabulator-cell[tabulator-field="'+field+'"]').first();
    await cell.dblclick();

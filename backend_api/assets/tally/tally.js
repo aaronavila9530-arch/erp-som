@@ -118,7 +118,9 @@
       $('.tally-grid').inert=switching;
       $('#tallyResolve').hidden=!conflict;
     };
+    let snapshotTimer;
     function remember() {
+      clearTimeout(snapshotTimer);
       try {const value=JSON.stringify({revision,baseRows,rows:payloadRows(grid.getData()),editing:JSON.parse(sessionStorage.getItem(draftKey()+':editing')||'null'),updatedAt:Date.now()});sessionStorage.setItem(draftKey(),value);localStorage.setItem(backupKey(),value);}
       catch {status('Borrador sin respaldo local. Guarde antes de cerrar.',true);}
     }
@@ -307,6 +309,28 @@
       editor.focus({preventScroll:true});editor.setSelectionRange?.(editor.value.length,editor.value.length);
     }
     $('.tally-grid').addEventListener('keydown',startTyping,true);
+    $('.tally-grid').addEventListener('keydown',event=>{
+      if(event.isComposing||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
+      const input=event.target;
+      if(!input.matches('.tabulator-editing input')||!event.key.startsWith('Arrow'))return;
+      const horizontal=event.key==='ArrowLeft'||event.key==='ArrowRight';
+      if(horizontal&&(input.selectionStart!==input.selectionEnd||
+        input.selectionStart!==(event.key==='ArrowLeft'?0:input.value.length)))return;
+      if(!horizontal&&input.list&&input.value)return;
+      const element=input.closest('.tabulator-cell');
+      const row=grid.getRows('visible').find(r=>r.getElement()===element.parentElement);
+      if(!row)return;
+      const field=element.getAttribute('tabulator-field');
+      const next=horizontal?row:event.key==='ArrowUp'?row.getPrevRow():row.getNextRow();
+      const column=horizontal?fields[fields.indexOf(field)+(event.key==='ArrowLeft'?-1:1)]:field;
+      if(!next||!column)return;
+      event.preventDefault();event.stopPropagation();
+      settleEditor();
+      const target=next.getCell(column);
+      grid.addRange(target,target);
+      $('.tabulator-tableholder').focus({preventScroll:true});
+      target.getElement().scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+    },true);
     // Resolve the touched cell before focus/keyboard changes can move the viewport.
     let touchStart=null,lastTap=null;
     $('.tally-grid').addEventListener('touchstart',event=>{
@@ -341,9 +365,14 @@
     $('.tally-grid').addEventListener('input',event=>{
       const element=event.target.closest('.tabulator-cell');
       if(!element||!current||!event.target.matches('input,textarea'))return;
-      const row=grid.getRows().find(row=>row.getElement()===element.parentElement);
+      const row=grid.getRows('visible').find(row=>row.getElement()===element.parentElement);
       const cell=row?.getCell(element.getAttribute('tabulator-field'));
-      if(cell)try{sessionStorage.setItem(draftKey()+':editing',JSON.stringify({id:cell.getRow().getIndex(),field:cell.getField(),value:event.target.value}));remember();}catch{}
+      if(cell)try{
+        const key=draftKey();
+        sessionStorage.setItem(key+':editing',JSON.stringify({id:row.getIndex(),field:cell.getField(),value:event.target.value}));
+        clearTimeout(snapshotTimer);
+        snapshotTimer=setTimeout(()=>{if(!destroyed&&current&&draftKey()===key&&sessionStorage.getItem(key+':editing'))remember();},200);
+      }catch{status('No se pudo respaldar la celda.',true);}
     });
     async function renderGrid(rows) {
       if(grid)grid.destroy();
@@ -421,6 +450,7 @@
       }));
       grid.on('cellEditCancelled',()=>{sessionStorage.removeItem(draftKey()+':editing');if(dirty())remember();else clearDraft();});
       await new Promise(resolve=>grid.on('tableBuilt',resolve));
+      Object.assign($('.tabulator-tableholder').style,{scrollBehavior:'auto',overflowAnchor:'none',overscrollBehavior:'auto'});
       updateMetrics(rows);
       $('.tally-footer').textContent=`${rows.length} registros · Bodega ${hold}`;
     }
@@ -442,7 +472,7 @@
           const backups=Object.keys(localStorage).filter(k=>k.startsWith(draftKey()+':backup:')).map(k=>({key:k,raw:localStorage.getItem(k),value:JSON.parse(localStorage.getItem(k))})).sort((a,b)=>b.value.updatedAt-a.value.updatedAt);
           if(backups.length&&confirm('Hay un borrador local pendiente de esta bodega. Recuperarlo?')){draft=backups[0].value;recoveredBackup=backups[0];}
         }
-        if(draft){rows=draft.rows;generation=1;conflict=draft.revision!==revision;baseRows=draft.baseRows??(conflict?null:result.rows);if(draft.editing)sessionStorage.setItem(draftKey()+':editing',JSON.stringify(draft.editing));}
+        if(draft){rows=draft.rows;generation=1;conflict=draft.revision!==revision;baseRows=draft.baseRows??(conflict?null:result.rows);if(draft.editing&&!sessionStorage.getItem(draftKey()+':editing'))sessionStorage.setItem(draftKey()+':editing',JSON.stringify(draft.editing));}
       } catch{}
       $('.tally-tabs').innerHTML=current.holds.map(n=>`<button role="tab" aria-selected="${n===hold}" data-hold="${n}">Bodega ${n}</button>`).join('');
       $('.tally-tabs').querySelectorAll('button').forEach(btn=>btn.onclick=wrap(()=>openSheet(Number(btn.dataset.hold))));
