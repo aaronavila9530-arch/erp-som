@@ -39,14 +39,28 @@
     try {return await Promise.race([request,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('La conexion tardo demasiado. Su borrador se conserva; se reintentara.')),25000);})]);}
     finally {clearTimeout(timeout);}
   }
-  function metrics(data) {
-    const rows=payloadRows(data), nums=rows.map(r=>{
+  function analyze(data) {
+    const groups=new Map(),invalid=[],missing=[],duplicates=[];
+    let count=0;
+    data.forEach((r,i)=>{
+      if(!fields.some(f=>r[f]!==''&&r[f]!=null))return;
+      count++;
       const match=String(r.stowage||'').trim().match(/^(?:con\s*secutivo\s*#?\s*)?(\d+)$/i);
-      return match && Number.isSafeInteger(Number(match[1])) && Number(match[1])>0 ? Number(match[1]):null;
+      const n=Number(match?.[1]),item={line:i+1,row:r};
+      if(!Number.isSafeInteger(n)||n<=0){invalid.push(item);return;}
+      if(!groups.has(n))groups.set(n,[]);
+      groups.get(n).push(item);
     });
-    const valid=nums.filter(n=>n!==null), unique=new Set(valid), max=valid.length?Math.max(...valid):0;
-    return {count:rows.length,max,missing:max-unique.size,duplicates:valid.length-unique.size,invalid:nums.length-valid.length};
+    let max=0;
+    // Keep gaps as ranges even when a mistyped sequence is enormous.
+    for(const n of [...groups.keys()].sort((a,b)=>a-b)){
+      if(n>max+1)missing.push(n===max+2?String(max+1):[max+1,n-1].join('–'));
+      if(groups.get(n).length>1)duplicates.push([n,groups.get(n)]);
+      max=n;
+    }
+    return {missing,duplicates,invalid,summary:{count,max,missing:max-groups.size,duplicates:count-invalid.length-groups.size,invalid:invalid.length}};
   }
+  const metrics=data=>analyze(data).summary;
 
   async function mount(root, api) {
     if (active) active.destroy();
@@ -54,10 +68,37 @@
     const $ = selector => root.querySelector(selector);
     $('#tallySave').remove();
     $('.tally-tabs').insertAdjacentHTML('beforebegin','<div class="tally-metrics" aria-live="polite"></div>');
+    const labels={max:'Estiba mayor',count:'Lineas ingresadas',missing:'Consecutivos faltantes',duplicates:'Repetidos',invalid:'Sin consecutivo valido'};
+    const bar=$('.tally-metrics');
+    let detail;
+    bar.innerHTML=Object.entries(labels).map(([key,label],i)=>{
+      const body=`<span>${label}</span><strong></strong>`;
+      return i<2?`<div>${body}</div>`:`<div><button type="button" data-detail="${key}" aria-haspopup="dialog">${body}</button></div>`;
+    }).join('');
     function updateMetrics(data) {
-      const m=metrics(data);
-      $('.tally-metrics').innerHTML=`<div><span>Estiba mayor</span><strong>${m.max}</strong></div><div><span>Lineas ingresadas</span><strong>${m.count}</strong></div><div><span>Consecutivos faltantes</span><strong>${m.missing}</strong></div><div><span>Repetidos</span><strong>${m.duplicates}</strong></div><div><span>Sin consecutivo valido</span><strong>${m.invalid}</strong></div>`;
+      detail=analyze(data);
+      const hints={
+        missing:detail.missing.join(', '),
+        duplicates:detail.duplicates.map(([n,items])=>n+' · Filas '+items.map(i=>i.line).join(', ')).join('\n'),
+        invalid:detail.invalid.map(i=>i.line).join(', ')
+      };
+      Object.keys(labels).forEach((key,i)=>{
+        const box=bar.children[i],button=box.querySelector('button');
+        box.querySelector('strong').textContent=detail.summary[key];
+        if(!button)return;
+        button.disabled=!detail.summary[key];
+        button.title=button.disabled?'':(key==='invalid'?'Filas: ':'')+hints[key];
+      });
     }
+    bar.onclick=event=>{
+      const key=event.target.closest('button')?.dataset.detail;
+      if(!key||!detail.summary[key])return;
+      const title=labels[key]+' · Bodega '+hold;
+      if(key==='missing'){dialog(title,'<p>'+esc(detail.missing.join(', '))+'</p>');return;}
+      const items=key==='invalid'?detail.invalid:detail.duplicates.flatMap(([,rows])=>rows);
+      const body=items.map(({line,row:r})=>'<tr>'+[r.stowage,line,r.plate,r.guide,pasteValue('entry',r.entry)].map(v=>'<td>'+esc(v||'—')+'</td>').join('')+'</tr>').join('');
+      dialog(title,'<div style="overflow:auto;max-height:50vh"><table><thead><tr><th>Estiba</th><th>Fila</th><th>Placa</th><th>Guía</th><th>Entrada</th></tr></thead><tbody>'+body+'</tbody></table></div>');
+    };
     let boot, current, hold, grid, revision=0, generation=0, saved=0, timer, saving=null, destroyed=false, conflict=false, switching=false, baseRows=[];
     const drafts = key => `som:tally:${api.user}:${api.company}:${key}`;
     const draftKey = () => drafts(`${current.id}:${hold}`);

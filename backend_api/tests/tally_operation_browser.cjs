@@ -187,6 +187,21 @@ async function run(){
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`overflow ${width}`);
    await page.screenshot({path:path.join(root,`tmp/tally-qa/tally-${width}.png`),fullPage:true});
   }
+  await page.evaluate(()=>SOMTally.mount(document.querySelector('#app'),{user:'qa',company:'QA',headers:()=>({}),
+   getJSON:async p=>p==='/tally/bootstrap'?{projects:[{id:8,name:'QA',holds:[2]}],drivers:[],companies:[],services:[],editable:false}:
+    {revision:0,drivers:[],rows:['3','','03','consecutivo #3','abc'].map((stowage,i)=>({id:crypto.randomUUID(),stowage,guide:i===1?'':'G'+i}))}}));
+  const repeated=page.locator('[data-detail="duplicates"]:enabled');
+  await repeated.hover();
+  assert.equal(await repeated.getAttribute('title'),'3 · Filas 1, 3, 4');
+  assert.equal(await repeated.locator('strong').textContent(),'2');
+  await repeated.click();
+  assert.deepEqual(await page.locator('dialog tbody td:nth-child(2)').allTextContents(),['1','3','4']);
+  await page.locator('dialog [data-close]').click();
+  await page.locator('[data-detail="missing"]').click();
+  assert.equal(await page.locator('dialog p').first().textContent(),'1–2');
+  await page.locator('dialog [data-close]').click();
+  await page.locator('[data-detail="invalid"]').click();
+  assert.equal(await page.locator('dialog tbody td:nth-child(2)').textContent(),'5');
   assert.deepEqual(errors,[]);console.log('PASS metrics unordered/duplicates/blanks, project driver isolation, desktop/mobile');
  }finally{await browser.close();}
 }

@@ -19,6 +19,10 @@
 .tally-metrics span { display:block;font-size:12px;color:#4c6571; }
 .tally-metrics strong { display:block;font-size:24px;color:#007b80; }
 .tally-metrics>div:nth-child(n+3) strong { color:#a56913; }
+.tally-metrics button{width:100%;text-align:left;padding:0;border:0;background:transparent;overflow-wrap:anywhere}
+.tally-metrics button:disabled{opacity:1}
+.tally-metrics button:enabled span{text-decoration:underline;text-underline-offset:3px}
+.tally-metrics button:enabled:hover{background:#fff6df}
 @media(max-width:650px) { .tally-metrics {grid-template-columns:repeat(2,minmax(0,1fr));} }
 .tally-grid{touch-action:manipulation}.tally-grid .tabulator-cell{box-sizing:border-box}
 @media(pointer:coarse){.tally-grid input{font-size:16px!important}.tally-workspace button{min-height:44px}.tally-grid .tabulator-tableholder{overscroll-behavior:contain}}
