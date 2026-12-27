@@ -1467,14 +1467,14 @@ def som_web_home() -> HTMLResponse:
   </section>
 
   <link rel="stylesheet" href="/som/tally-assets/tabulator.min.css?v=1">
-  <link rel="stylesheet" href="/som/tally-assets/tally.css?v=1">
+  <link rel="stylesheet" href="/som/tally-assets/tally.css?v=detail2">
   <script src="/som/offline.js?v=2"></script>
   <script src="/som/forms.js?v=1"></script>
   <script src="/som/report-portia.js?v=1"></script>
   <script src="/report-links/assets/admin.js?v=cargo2"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
-  <script src="/som/tally-assets/tally.js?v=detail1"></script>
+  <script src="/som/tally-assets/tally.js?v=detail2"></script>
   <link rel="stylesheet" href="/informes/containers/assets/containers.css?v=20261019-1">
   <script src="/informes/containers/assets/containers.js?v=portia1"></script>
   <link rel="stylesheet" href="/informes/logra/assets/logra.css?v=20261019-1">

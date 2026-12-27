@@ -73,7 +73,7 @@
     let detail;
     bar.innerHTML=Object.entries(labels).map(([key,label],i)=>{
       const body=`<span>${label}</span><strong></strong>`;
-      return i<2?`<div>${body}</div>`:`<div><button type="button" data-detail="${key}" aria-haspopup="dialog">${body}</button></div>`;
+      return i<2?`<div>${body}</div>`:`<div><button type="button" data-detail="${key}" aria-haspopup="dialog">${body}<small></small></button></div>`;
     }).join('');
     function updateMetrics(data) {
       detail=analyze(data);
@@ -88,17 +88,20 @@
         if(!button)return;
         button.disabled=!detail.summary[key];
         button.title=button.disabled?'':(key==='invalid'?'Filas: ':'')+hints[key];
+        const preview=button.title.replaceAll('\n',' · ');
+        button.querySelector('small').textContent=preview?
+          (preview.length>45?preview.slice(0,42)+'…':preview)+' · Ver detalle':'';
       });
     }
-    bar.onclick=event=>{
+    bar.addEventListener('click',event=>{
       const key=event.target.closest('button')?.dataset.detail;
       if(!key||!detail.summary[key])return;
       const title=labels[key]+' · Bodega '+hold;
-      if(key==='missing'){dialog(title,'<p>'+esc(detail.missing.join(', '))+'</p>');return;}
+      if(key==='missing'){dialog(title,'<p style="font-size:20px;font-weight:bold">'+esc(detail.missing.join(', '))+'</p>');return;}
       const items=key==='invalid'?detail.invalid:detail.duplicates.flatMap(([,rows])=>rows);
       const body=items.map(({line,row:r})=>'<tr>'+[r.stowage,line,r.plate,r.guide,pasteValue('entry',r.entry)].map(v=>'<td>'+esc(v||'—')+'</td>').join('')+'</tr>').join('');
       dialog(title,'<div style="overflow:auto;max-height:50vh"><table><thead><tr><th>Estiba</th><th>Fila</th><th>Placa</th><th>Guía</th><th>Entrada</th></tr></thead><tbody>'+body+'</tbody></table></div>');
-    };
+    },true);
     let boot, current, hold, grid, revision=0, generation=0, saved=0, timer, saving=null, destroyed=false, conflict=false, switching=false, baseRows=[];
     const drafts = key => `som:tally:${api.user}:${api.company}:${key}`;
     const draftKey = () => drafts(`${current.id}:${hold}`);
