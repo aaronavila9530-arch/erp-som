@@ -19,6 +19,17 @@ class DraftBoundaryTests(unittest.TestCase):
         book['Deductions']['G11']=.08
         data=BytesIO();book.save(data);book.close();cls.raw=data.getvalue()
 
+    def test_final_fresh_water_uses_only_the_approved_total(self):
+        book=load_workbook(BytesIO(self.raw))
+        for address in ['AI54','AI42']:
+            book['Draft']['AS19']='=Deductions!'+address
+            stream=BytesIO()
+            book.save(stream)
+            if address=='AI54':calc.prepare_source(stream.getvalue())
+            else:
+                with self.assertRaisesRegex(ValueError,'Draft!AS19'):
+                    calc.prepare_source(stream.getvalue())
+
     def test_merged_anchor(self):
         book=load_workbook(BytesIO(self.raw))
         self.assertEqual(calc.anchor(book['Draft'],'F8'),'E8')

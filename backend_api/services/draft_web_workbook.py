@@ -43,7 +43,7 @@ def validate_source(raw):
     package(raw).close()
     book=load_workbook(BytesIO(raw),data_only=False,keep_links=False)
     baseline=load_workbook(TEMPLATE,data_only=False,keep_links=False)
-    exceptions={('Draft','G18'):'=Deductions!P42'}
+    exceptions={('Draft','G18'):'=Deductions!P42',('Draft','AS19'):'=Deductions!AI54'}
     # Extra tank rows use the same row-local volume x density calculation.
     for r in (*range(11,41),*range(47,53)):
         exceptions['Deductions',f'P{r}']=f'=M{r}*J{r}'

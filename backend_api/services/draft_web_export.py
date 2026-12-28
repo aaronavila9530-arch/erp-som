@@ -221,7 +221,8 @@ def branded_workbook(item,print_only=False):
                 formats=ET.Element(f'{{{NS}}}numFmts');styles.insert(0,formats)
             next_id=max([163]+[int(n.get('numFmtId')) for n in formats])+1
             date_id,time_id=next_id,next_id+1
-            for number,code in ((date_id,'dd/mm/yyyy'),(time_id,'hh:mm')):
+            label_id=next_id+2
+            for number,code in ((date_id,'dd/mm/yyyy'),(time_id,'hh:mm'),(label_id,'General;General;;@')):
                 ET.SubElement(formats,f'{{{NS}}}numFmt',numFmtId=str(number),formatCode=code)
             formats.set('count',str(len(formats)))
             for index,name in enumerate(PRINT_SHEETS,1):
@@ -229,9 +230,13 @@ def branded_workbook(item,print_only=False):
                 dates={'T2','AS2'} if name=='Draft' else {'AB10'} if name in ('D1','D2') else set()
                 times={'T3','T4','AS3','AS4'} if name=='Draft' else {'K10','S10'} if name in ('D1','D2') else set()
                 for cell in sheet.iter(f'{{{NS}}}c'):
-                    if cell.get('r') not in dates|times:continue
+                    addr=cell.get('r','')
+                    label=item['company_code']=='MCI-CR' and (
+                        (name in ('D1','D2','E') and addr in ('Z3','Z4')) or
+                        (name in ('D1','D2') and addr.startswith('B') and re.fullmatch(r'=?(?:\+)?Deductions![AT]\d+',cell.findtext(f'{{{NS}}}f',''))))
+                    if not label and addr not in dates|times:continue
                     style=deepcopy(xfs[int(cell.get('s','0'))])
-                    style.set('numFmtId',str(date_id if cell.get('r') in dates else time_id))
+                    style.set('numFmtId',str(label_id if label else date_id if addr in dates else time_id))
                     style.set('applyNumberFormat','1');cell.set('s',str(len(xfs)));xfs.append(style)
                 footer=sheet.find(f'{{{NS}}}headerFooter')
                 if footer is None:

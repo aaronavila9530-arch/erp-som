@@ -17,6 +17,8 @@ class MCIDraftTemplateTests(unittest.TestCase):
                 text=''.join(tree.xpath('//w:t/text()',namespaces=NS))
                 self.assertNotIn('{word_',text)
                 self.assertNotIn('SPAR ELECTRA',text)
+                self.assertNotIn('MSL SURVEYOR',text)
+                self.assertNotIn('Marine Surveyors & Logistics Group',text)
                 self.assertNotIn('(BY )',text)
                 self.assertEqual(len(tree.xpath('/w:document/w:body/w:tbl',namespaces=NS)),table_count)
                 if part!='cover':

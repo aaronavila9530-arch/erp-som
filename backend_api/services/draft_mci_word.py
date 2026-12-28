@@ -14,6 +14,22 @@ NS = {'w': W}
 def _fill(paragraph, values):
     nodes = paragraph.findall('.//w:t', NS)
     text = ''.join(n.text or '' for n in nodes)
+    substitutions={'MSL Marine Surveyors & Logistics':'MSL Marine Claims, Risk & Intelligence',
+                   'Marine Surveyors & Logistics Group':'MSL Marine Claims, Risk & Intelligence',
+                   'MSL Surveyor':'MCI Surveyor','MSL SURVEYOR':'MCI SURVEYOR',
+                   'instructed MSL':'instructed MCI','Yera Built':'Year Built','Piert':'Pier'}
+    for old,new in substitutions.items():
+        if old in text:
+            start=text.index(old)
+            end=start+len(old)
+            offset=0
+            for node in nodes:
+                value=node.text or ''
+                right=offset+len(value)
+                if right>start and offset<end:
+                    node.text=value[:max(0,start-offset)]+(new if offset<=start else '')+value[max(0,end-offset):]
+                offset=right
+            text=''.join(n.text or '' for n in nodes)
     for match in reversed(list(re.finditer(r'\{([^{}]+)\}', text))):
         start, end = match.span()
         value = str(values.get(match[1]) or '')
