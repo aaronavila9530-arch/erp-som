@@ -87,7 +87,6 @@ _DESKTOP = """
     WHERE s.company_code=%s AND s.tipo='Buque'
       AND NULLIF(TRIM(s.num_informe),'') IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM servicios other WHERE other.num_informe=s.num_informe AND other.consec<>s.consec)
-      AND NOT EXISTS (SELECT 1 FROM draft_web_reports w WHERE w.company_code=s.company_code AND w.report_number=s.num_informe)
 """
 
 
@@ -117,12 +116,18 @@ def listing(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(
     with conn.cursor(cursor_factory=RealDictCursor) as c:
         term='%'+q+'%'
         alternate='%'+q.lower().replace('sumer','somer')+'%'
-        c.execute('''SELECT * FROM (SELECT id,report_number,vessel,client,status,revision,updated_at,results,false AS desktop,
-            (SELECT s.operacion FROM servicios s WHERE s.consec=draft_web_reports.service_id AND s.company_code=draft_web_reports.company_code) AS operation FROM draft_web_reports
-            WHERE company_code=%s
-            UNION ALL SELECT g.id,g.draft_report_number,g.vessel_mv,g.client,g.status,NULL,g.updated_at,
-            '{}',true,s.operacion '''+_DESKTOP+''') reports
-            WHERE CONCAT_WS(' ',report_number,vessel,client) ILIKE %s OR vessel ILIKE %s
+        c.execute('''WITH legacy AS (SELECT g.id,g.draft_report_number,g.vessel_mv,g.client,g.status,g.updated_at,s.operacion '''+_DESKTOP+'''),
+            web AS (SELECT w.id,w.report_number,w.vessel,w.client,w.status,w.revision,w.updated_at,w.results,s.operacion
+                    FROM draft_web_reports w LEFT JOIN servicios s ON s.consec=w.service_id AND s.company_code=w.company_code
+                    WHERE w.company_code=%s)
+            SELECT COALESCE(w.id,g.id) AS id,COALESCE(w.report_number,g.draft_report_number) AS report_number,
+                   COALESCE(w.vessel,g.vessel_mv) AS vessel,COALESCE(w.client,g.client) AS client,
+                   COALESCE(w.status,g.status) AS status,w.revision,GREATEST(w.updated_at,g.updated_at) AS updated_at,
+                   COALESCE(w.results,'{}') AS results,w.id IS NULL AS desktop,g.id AS desktop_id,g.status AS desktop_status,
+                   COALESCE(w.operacion,g.operacion) AS operation
+            FROM web w FULL JOIN legacy g ON g.draft_report_number=w.report_number
+            WHERE CONCAT_WS(' ',w.report_number,g.draft_report_number,w.vessel,g.vessel_mv,w.client,g.client) ILIKE %s
+               OR CONCAT_WS(' ',w.vessel,g.vessel_mv) ILIKE %s
             ORDER BY updated_at DESC NULLS LAST,desktop,id DESC LIMIT 51 OFFSET %s''',
             (ctx['company'],ctx['company'],term,alternate,offset))
         rows=c.fetchall()

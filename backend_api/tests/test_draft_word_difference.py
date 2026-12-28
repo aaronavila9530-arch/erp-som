@@ -34,8 +34,16 @@ class DraftWordDifferenceTests(unittest.TestCase):
             result = calculate(source)
             self.assertEqual(result['word_difference'], difference)
             self.assertEqual(result['word_percentage'], percentage)
-            self.assertEqual(result['word_shore_difference'], '210.10')
+            self.assertEqual(result['word_shore_difference'], '-210.10')
             self.assertEqual(source['word_difference'], '-999')
+
+    def test_somerset_shore(self):
+        from services.draft_survey_report_formatting import refresh_draft_difference
+        for calculate in (*load_calculations(),refresh_draft_difference):
+            result=calculate(dict(word_shore_scale='49967,85',word_shore_bl='50118,18',
+                                  word_shore_difference='150.33',word_shore_percentage='0.3000'))
+            self.assertEqual(result['word_shore_difference'],'-150.33')
+            self.assertEqual(result['word_shore_percentage'],'-0.3000')
 
     def test_reported_positive_difference(self):
         self.check_case('51444.60', '51442.00', '2.60', '0.0051')

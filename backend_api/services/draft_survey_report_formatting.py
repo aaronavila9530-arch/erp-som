@@ -167,21 +167,22 @@ def normalize_draft_layout(doc, presentation=False):
 def refresh_draft_difference(data):
     result = dict(data or {})
     def number(value):
-        text = str(value or '').strip().replace(' ', '').replace('\u00a0', '')
+        text = str(value if value is not None else '').strip().replace(' ', '').replace('\u00a0', '')
         if ',' in text and '.' in text:
             text = text.replace('.', '').replace(',', '.') if text.rfind(',') > text.rfind('.') else text.replace(',', '')
         else:
             text = text.replace(',', '.')
         return Decimal(text)
-    try:
-        draft = number(result.get('word_draft_figures'))
-        bl = number(result.get('word_bl_figures'))
-        if draft.is_finite() and bl.is_finite():
-            diff = draft - bl
-            result['word_difference'] = f'{diff:,.2f}'
-            result['word_percentage'] = f'{(diff / bl * 100) if bl else Decimal(0):.4f}'
-    except (InvalidOperation, ValueError):
-        pass
+    for measured,reference,prefix in [('word_draft_figures','word_bl_figures','word_'),
+                                      ('word_shore_scale','word_shore_bl','word_shore_')]:
+        try:
+            actual,bl = number(result.get(measured)),number(result.get(reference))
+            if actual.is_finite() and bl.is_finite():
+                diff = actual - bl
+                result[prefix+'difference'] = f'{diff:,.2f}'
+                result[prefix+'percentage'] = f'{(diff / bl * 100) if bl else Decimal(0):.4f}'
+        except (InvalidOperation, ValueError):
+            continue
     return result
 
 

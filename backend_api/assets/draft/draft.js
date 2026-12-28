@@ -45,12 +45,14 @@
       if($('#draft-import'))$('#draft-import').onclick=()=>run(()=>pick());
       root.querySelectorAll('[data-open]').forEach((b,i)=>{
         const r=data.data[i];
-        if(!r.desktop){b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open)));return;}
-        b.closest('tr').querySelector('.report-operation').textContent='Escritorio · Solo lectura';
-        b.closest('tr').querySelector('.numeric').textContent='—';
-        b.textContent='PDF sin anexos';
-        b.onclick=()=>run(async()=>{
-          const response=await api('/desktop/'+r.id+'/pdf');
+        if(!r.desktop)b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open)));
+        if(!r.desktop&&!r.desktop_id)return;
+        const pdf=r.desktop?b:document.createElement('button');
+        if(!r.desktop)b.after(pdf);
+        b.closest('tr').querySelector('.report-operation').textContent=r.desktop?'Escritorio · Solo lectura':'Escritorio: '+r.desktop_status;
+        pdf.textContent='PDF Escritorio sin anexos';
+        pdf.onclick=()=>run(async()=>{
+          const response=await api('/desktop/'+(r.desktop_id||r.id)+'/pdf');
           const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');
           a.href=url;a.download=r.report_number+' Draft Survey Escritorio.pdf';a.click();
           setTimeout(()=>URL.revokeObjectURL(url),30000);

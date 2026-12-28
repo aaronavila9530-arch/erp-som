@@ -3432,7 +3432,7 @@ class DraftSurveyForm(ttk.Frame):
         shore = self._coerce_draft_number(data.get("word_shore_scale"))
         shore_bl = self._coerce_draft_number(data.get("word_shore_bl"))
         if shore is not None and shore_bl is not None:
-            diff = shore_bl - shore
+            diff = shore - shore_bl
             pct = (diff / shore_bl * 100) if shore_bl else 0
             data["word_shore_difference"] = self._fmt_calc_number(diff)
             data["word_shore_percentage"] = self._fmt_calc_percent(pct)
