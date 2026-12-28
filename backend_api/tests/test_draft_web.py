@@ -20,8 +20,8 @@ class DraftBoundaryTests(unittest.TestCase):
         data=BytesIO();book.save(data);book.close();cls.raw=data.getvalue()
 
     def test_final_fresh_water_uses_only_the_approved_total(self):
-        book=load_workbook(BytesIO(self.raw))
         for address in ['AI54','AI42']:
+            book=load_workbook(BytesIO(self.raw))
             book['Draft']['AS19']='=Deductions!'+address
             stream=BytesIO()
             book.save(stream)
