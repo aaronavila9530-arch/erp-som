@@ -75,18 +75,56 @@ def bootstrap(ctx=Depends(access),conn=Depends(get_db)):
 
 
 @router.get('/services')
-def services(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(access),conn=Depends(get_db)):
+def services(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(access),conn=Depends(get_db),importing:bool=False):
     from services.report_selection import available
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        return available(c,ctx['company'],'draft',q,offset)
+        return available(c,ctx['company'],'draft',q,offset,importing=importing)
+
+
+_DESKTOP = """
+    FROM general_draft_survey g
+    JOIN servicios s ON s.num_informe=g.draft_report_number
+    WHERE s.company_code=%s AND s.tipo='Buque'
+      AND NULLIF(TRIM(s.num_informe),'') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM servicios other WHERE other.num_informe=s.num_informe AND other.consec<>s.consec)
+      AND NOT EXISTS (SELECT 1 FROM draft_web_reports w WHERE w.company_code=s.company_code AND w.report_number=s.num_informe)
+"""
+
+
+@router.get('/desktop/{gid}/pdf')
+def desktop_pdf(gid:int,ctx=Depends(access),conn=Depends(get_db)):
+    from services.draft_survey_presentation_service import generate_draft_survey_presentation_pdf
+    from services.draft_survey_word_pdf_service import generate_draft_survey_word_pdf
+    from services.draft_survey_final_pdf_service import DraftSurveyFinalPdfService
+    from tempfile import TemporaryDirectory
+    with conn.cursor(cursor_factory=RealDictCursor) as c:
+        c.execute("""SELECT w.*, COALESCE(NULLIF(TRIM(w.word_commenced),''),
+                 NULLIF(TRIM(CONCAT_WS(' ',w.word_commenced_date,w.word_commenced_time)),'')) AS word_commenced
+                 FROM draft_survey_word_report w JOIN draft_survey d ON d.id=w.draft_survey_id
+                 WHERE (d.general_id,w.draft_report_number) IN (SELECT g.id,g.draft_report_number """+
+                 _DESKTOP+" AND g.id=%s)",(ctx['company'],gid))
+        rows=c.fetchall()
+    if len(rows)!=1:
+        raise HTTPException(404,'No hay un informe narrativo único de Escritorio.')
+    with TemporaryDirectory() as tmp:
+        parts=[generate_draft_survey_presentation_pdf(dict(rows[0])),generate_draft_survey_word_pdf(dict(rows[0]))]
+        path=DraftSurveyFinalPdfService()._merge_pdfs(parts,str(Path(tmp)/'report.pdf'))
+        return Response(Path(path).read_bytes(),media_type='application/pdf',headers={'Cache-Control':'no-store'})
 
 
 @router.get('')
 def listing(q:str=Query('',max_length=150),offset:int=Query(0,ge=0),ctx=Depends(access),conn=Depends(get_db)):
     with conn.cursor(cursor_factory=RealDictCursor) as c:
-        c.execute('''SELECT id,report_number,vessel,client,status,revision,updated_at,results,
+        term='%'+q+'%'
+        alternate='%'+q.lower().replace('sumer','somer')+'%'
+        c.execute('''SELECT * FROM (SELECT id,report_number,vessel,client,status,revision,updated_at,results,false AS desktop,
             (SELECT s.operacion FROM servicios s WHERE s.consec=draft_web_reports.service_id AND s.company_code=draft_web_reports.company_code) AS operation FROM draft_web_reports
-            WHERE company_code=%s AND CONCAT_WS(' ',report_number,vessel,client) ILIKE %s ORDER BY id DESC LIMIT 51 OFFSET %s''',(ctx['company'],'%'+q+'%',offset))
+            WHERE company_code=%s
+            UNION ALL SELECT g.id,g.draft_report_number,g.vessel_mv,g.client,g.status,NULL,g.updated_at,
+            '{}',true,s.operacion '''+_DESKTOP+''') reports
+            WHERE CONCAT_WS(' ',report_number,vessel,client) ILIKE %s OR vessel ILIKE %s
+            ORDER BY updated_at DESC NULLS LAST,desktop,id DESC LIMIT 51 OFFSET %s''',
+            (ctx['company'],ctx['company'],term,alternate,offset))
         rows=c.fetchall()
         return dict(data=rows[:50],more=len(rows)>50)
 
@@ -104,6 +142,8 @@ def create_report(body:Create,ctx=Depends(access),conn=Depends(get_db)):
             c.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',('draft_web:'+ctx['company']+':'+service['num_informe'],))
             c.execute('SELECT id FROM draft_web_reports WHERE company_code=%s AND report_number=%s',(ctx['company'],service['num_informe']))
             if c.fetchone():raise HTTPException(409,'Ya existe este informe. Abralo desde la lista para continuar.')
+            c.execute('SELECT 1 FROM general_draft_survey WHERE draft_report_number=%s',(service['num_informe'],))
+            if c.fetchone():raise HTTPException(409,'Ya existe en Escritorio. Consulte Editar / revisar.')
             source=calc.new_workbook(service)
             workbook=calc.recalculate(source,allow_incomplete=True)
             view=calc.inspect(workbook,allow_incomplete=True)

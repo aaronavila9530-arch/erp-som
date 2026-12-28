@@ -43,10 +43,22 @@
       root.querySelectorAll('[data-open]').forEach((b,i)=>{const detail=document.createElement('div');detail.className='report-operation';detail.textContent=data.data[i].operation||'Draft Survey';b.closest('tr').children[1].append(detail);b.textContent='Editar / revisar';});
       if(s.boot.permissions.create){const create=document.createElement('button');create.type='button';create.id='draft-create';create.textContent='Crear informe';$('#draft-import').before(create);create.onclick=()=>run(()=>pick('',true));}
       if($('#draft-import'))$('#draft-import').onclick=()=>run(()=>pick());
-      root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open))));
+      root.querySelectorAll('[data-open]').forEach((b,i)=>{
+        const r=data.data[i];
+        if(!r.desktop){b.onclick=()=>run(async()=>editor(await json('/'+b.dataset.open)));return;}
+        b.closest('tr').querySelector('.report-operation').textContent='Escritorio · Solo lectura';
+        b.closest('tr').querySelector('.numeric').textContent='—';
+        b.textContent='PDF sin anexos';
+        b.onclick=()=>run(async()=>{
+          const response=await api('/desktop/'+r.id+'/pdf');
+          const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');
+          a.href=url;a.download=r.report_number+' Draft Survey Escritorio.pdf';a.click();
+          setTimeout(()=>URL.revokeObjectURL(url),30000);
+        });
+      });
     }
     async function pick(q='',creating=false,offset=0){
-      const data=await json('/services?q='+encodeURIComponent(q)+'&offset='+offset);if(!alive())return;
+      const data=await json('/services?q='+encodeURIComponent(q)+'&offset='+offset+'&importing='+(!creating));if(!alive())return;
       shell(`<nav class="draft-tools"><button type="button" aria-pressed="true">Crear Draft</button><button type="button" id="draft-back">Editar / revisar</button></nav><form id="draft-service-search" class="draft-tools"><input name="q" value="${esc(q)}" placeholder="Buque, cliente, informe o puerto" aria-label="Buscar servicio"><button>Buscar</button></form><form id="draft-upload" class="draft-selection"><div class="draft-scroll"><table><thead><tr><th></th><th>Buque / informe</th><th>Servicio contratado</th><th>Cliente</th><th>Puerto</th><th>Fecha</th></tr></thead><tbody>${data.data.map(r=>`<tr><td><input type="radio" name="service_id" value="${r.consec}" required aria-label="Seleccionar ${esc(r.num_informe)}"></td><td><strong>${esc(r.buque_contenedor)}</strong><div>${esc(r.num_informe)}</div></td><td>${esc(r.operacion)}</td><td>${esc(r.cliente)}</td><td>${esc(r.puerto)}</td><td>${esc(String(r.fecha_inicio||'').slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="6">No hay servicios Draft pendientes de crear.</td></tr>'}</tbody></table></div><label>Draft Survey Excel<input type="file" name="file" accept=".xlsx" required></label><button ${data.data.length?'':'disabled'}>Importar y verificar formulas</button></form><div class="draft-tools"><button id="draft-prev" ${offset?'':'disabled'}>Anterior</button><span>${data.total??data.data.length} servicios pendientes</span><button id="draft-next" ${data.more?'':'disabled'}>Siguiente</button></div>`);
       $('#draft-back').onclick=()=>run(()=>list());
       $('#draft-prev').onclick=()=>run(()=>pick(q,creating,Math.max(0,offset-50)));

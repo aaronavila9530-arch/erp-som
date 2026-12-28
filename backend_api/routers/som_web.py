@@ -1483,7 +1483,7 @@ def som_web_home() -> HTMLResponse:
   <script src="/informes/certificates/assets/certificates.js?v=portia1"></script>
   <link rel="stylesheet" href="/informes/draft/assets/draft.css?v=20261210-excel-native-1">
   <script src="/informes/draft/assets/draft-calculator.js?v=20261211-local-1"></script>
-  <script src="/informes/draft/assets/draft.js?v=portia1"></script>
+  <script src="/informes/draft/assets/draft.js?v=desktop1"></script>
   <script src="/informes/mci-surveys/editor.js?v=portia1"></script>
   <link rel="stylesheet" href="/comercial/web/assets/comercial.css?v={asset_version}">
   <script src="/comercial/web/assets/comercial.js?v={asset_version}"></script>

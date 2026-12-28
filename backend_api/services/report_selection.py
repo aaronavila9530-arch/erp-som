@@ -82,7 +82,7 @@ def vessel_alias(q):
                   lambda m: 'fab' if len(m[0]) == 3 else 'fabulous', q.strip())
 
 
-def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
+def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE', *, importing=False):
     table, number, generic_kind = storage(kind, company)
     extra = ' AND r.company_code=%s' if table in ('mci_generic_surveys','draft_web_reports') else ''
     params = [company]
@@ -95,6 +95,8 @@ def available(cur, company, kind, q='', offset=0, certificate='ON_HIRE'):
         params.append(certificate)
     numbered = """NULLIF(TRIM(s.num_informe),'') IS NOT NULL
         AND (SELECT COUNT(*) FROM servicios other WHERE other.num_informe=s.num_informe)=1"""
+    if kind=='draft' and not importing:
+        numbered += " AND NOT EXISTS (SELECT 1 FROM general_draft_survey g WHERE g.draft_report_number=s.num_informe)"
     if company=='MCI-CR' and generic_kind=='cargo':
         numbered = f"""(({numbered}) OR (s.estado='Confirmado' AND s.tipo='Buque'
             AND NULLIF(TRIM(s.num_informe),'') IS NULL))"""
