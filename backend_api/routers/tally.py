@@ -417,7 +417,24 @@ def export_workbook(p, sheets):
     return out
 
 
-@router.post("/tally/projects/{pid}/shifts")
+@router.get("/reports/shifts/operations")
+def shift_operations(ctx=Depends(context), conn=Depends(get_db)):
+    if not ctx.get("shift_admin"):
+        raise HTTPException(403,"Solo administración")
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT p.id,p.name,p.service_id,s.cliente
+            FROM tally_projects p LEFT JOIN servicios s
+              ON s.company_code=p.company_code AND p.service_id=s.consec
+            WHERE p.company_code=%s ORDER BY p.id DESC""",(ctx["company"],))
+        projects=cur.fetchall()
+        cur.execute("""SELECT 0 AS id,s.buque_contenedor AS name,s.consec AS service_id,s.cliente
+            FROM servicios s WHERE s.company_code=%s AND s.buque_contenedor IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM tally_projects p WHERE p.company_code=s.company_code
+                            AND p.service_id=s.consec) ORDER BY s.consec DESC""",(ctx["company"],))
+        return projects+cur.fetchall()
+
+
+@router.post("/reports/shifts/{pid}")
 def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
            internal: str = Form("",max_length=4000), files: list[UploadFile] = File(...),
            company: str = Form(...), service: str = Form(""),
@@ -426,7 +443,14 @@ def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
     if not ctx.get("shift_admin") or company != ctx["company"]:
         raise HTTPException(403,"Solo administración de la empresa activa")
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        p=project(cur,pid,ctx)
+        if pid==0:
+            cur.execute("""SELECT buque_contenedor AS name,consec AS service_id FROM servicios
+                           WHERE company_code=%s AND consec::text=%s""",(company,service))
+            p=cur.fetchone()
+            if not p:
+                raise HTTPException(404,"Servicio no encontrado")
+        else:
+            p=project(cur,pid,ctx)
         if service != str(p.get("service_id") or ""):
             raise HTTPException(409,"Cambió el servicio. Recargue el proyecto.")
     if len(files)>12:
@@ -443,7 +467,8 @@ def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
             raise HTTPException(413,"Máximo 10 MB en total")
         data.append((name,raw))
     try:
-        result=build(f"{company} / {p['name']} / Tally {pid} / {service}",data,first,last,internal)
+        source=f"Tally {pid} / " if pid else ""
+        result=build(f"{company} / {p['name']} / {source}Servicio {service}",data,first,last,internal)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     except Exception as exc:

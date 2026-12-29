@@ -1474,7 +1474,7 @@ def som_web_home() -> HTMLResponse:
   <script src="/report-links/assets/admin.js?v=cargo2"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
-  <script src="/som/tally-assets/tally.js?v=shifts1"></script>
+  <script src="/som/tally-assets/tally.js?v=shifts2"></script>
   <link rel="stylesheet" href="/informes/containers/assets/containers.css?v=20261019-1">
   <script src="/informes/containers/assets/containers.js?v=portia1"></script>
   <link rel="stylesheet" href="/informes/logra/assets/logra.css?v=20261019-1">
@@ -2472,6 +2472,9 @@ def som_web_home() -> HTMLResponse:
       window.SOMDraft?.destroy();
       window.SOMMCISurveys?.destroy();
       $("content").innerHTML = '<header class="som-report-tabs"><strong>Informes</strong><select id="reportCategory" aria-label="Seccion de informes"><option value="tally">Tally</option><option value="logra">LOGRA</option><option value="containers">Containers</option><option value="certificates">Certificados</option><option value="vessels">Buques</option></select><div id="reportAdministration"></div></header><div id="reportSubtypes"></div><div id="somReportWorkspace"></div>';
+      if (["admin","master"].includes(session.rol)) {
+        $("reportCategory").add(new Option("Control de Jornadas y Personal","shifts"),1);
+      } else if (informesView==="shifts") informesView="tally";
       $("reportCategory").value=informesView;
       $("reportCategory").onchange=e=>{
         if(!SOMTally.canLeave() || !SOMContainers.canLeave() || !SOMLogra.canLeave() || !SOMCertificates.canLeave() || (window.SOMDraft&&!SOMDraft.canLeave()) || (window.SOMMCISurveys && !SOMMCISurveys.canLeave())){e.target.value=informesView;return;}
@@ -2488,6 +2491,10 @@ def som_web_home() -> HTMLResponse:
         links.textContent="Administrar enlaces";
         links.onclick=()=>window.reportLinks(secureFetch,fixedHeaders,selectedCompany());
         $("reportAdministration").appendChild(links);
+      }
+      if (informesView==="shifts") {
+        window.SOMShifts.mount($("somReportWorkspace"),{headers:()=>({...fixedHeaders}),company:selectedCompany()});
+        return;
       }
       if (informesView === "vessels") {
         $("reportSubtypes").innerHTML='<nav class="som-report-tabs" aria-label="Informes de buques"><label for="vesselReportType">Tipo de informe</label><select id="vesselReportType"><option value="grain">Grain Sampling / Muestreos de Granos</option><option value="draft">Draft Survey</option><option value="bunker">Bunker Survey / On Hire / Off Hire / SPOT</option></select></nav>';
