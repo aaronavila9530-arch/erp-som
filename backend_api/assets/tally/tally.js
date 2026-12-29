@@ -634,32 +634,33 @@
   function download(blob,name) {const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   window.SOMShifts={async mount(root,api){
     root.innerHTML=`<h2>Control de Jornadas y Personal · ${esc(api.company)}</h2>
-      <input type="search" placeholder="Buque, servicio o cliente" aria-label="Buscar operación">
-      <select aria-label="Operación" style="max-width:100%"></select>
-      <button class="primary" disabled>Jornadas y costos</button><p role="status">Cargando operaciones…</p>`;
-    const [query,select,open,status]=root.querySelectorAll('input,select,button,p');
+      <label>El Surco · Operación<select aria-label="Operación" style="display:block;width:min(100%,640px)"></select></label>
+      <p role="status">Cargando operaciones…</p>`;
+    const [select,status]=root.querySelectorAll('select,p');
     let current,rows;
     try{
       const response=await fetch('/reports/shifts/operations',{headers:api.headers(),cache:'no-store'});
       if(!response.ok)throw Error(response.status===403?'Sin autorización':'No se pudieron consultar las operaciones');
       rows=await response.json();
     }catch(e){status.textContent=e.message;return;}
-    select.onchange=()=>{current=rows[select.value];open.disabled=!current;};
-    query.oninput=()=>{
-      select.replaceChildren(new Option('Selecciona una operación',''));
-      rows.forEach((p,i)=>{
-        const label=[p.name,p.cliente,p.service_id&&'Servicio '+p.service_id,p.id&&'Tally '+p.id].filter(Boolean).join(' · ');
-        if(label.toLowerCase().includes(query.value.trim().toLowerCase()))select.add(new Option(label,i));
-      });
-      status.textContent=select.length===1?'Sin resultados':'';
-      select.onchange();
-    };
-    query.oninput();
-    open.onclick=()=>{
-      if(!current)return;
+    if(!rows.length){
+      select.disabled=true;
+      status.textContent='No hay Tallies de El Surco con datos desde el SOMERSET en esta empresa.';
+      return;
+    }
+    status.hidden=true;
+    rows.forEach((p,i)=>select.add(new Option([p.name,'Servicio '+p.service_id,'Tally '+p.id].join(' · '),i)));
+    let discardPrevious=()=>true;
+    select.onchange=()=>{
+      if(!discardPrevious()){select.value=String(rows.indexOf(current));return;}
+      root.querySelector('dialog')?.remove();
+      current=rows[select.value];
       const {id,name,service_id}=current,company=api.company;
       const dialog=document.createElement('dialog');
-      dialog.style.cssText='border:1px solid #aac4cf;border-radius:6px;width:min(1380px,94vw);color:#123346;max-height:90vh';
+      // Keep the existing Chrome reader selector, but render in the normal page flow.
+      dialog.setAttribute('role','region');
+      dialog.setAttribute('aria-label','Jornadas y costos');
+      dialog.style.cssText='position:static;margin:14px 0 0;padding:14px 0;border:0;border-top:1px solid #cedee3;background:transparent;width:100%;max-width:100%;color:#123346';
       dialog.innerHTML=`<style>
         .shiftGrid {max-height:42vh;overflow:auto;border:1px solid #cedee3}
         .shiftGrid table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
@@ -669,21 +670,22 @@
         .shiftGrid tr.invalid{background:#ffe4d7}
         .shiftGrid td:nth-last-child(-n+4){text-align:right;font-variant-numeric:tabular-nums}
       </style><form style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px">
-        <strong>Jornadas y costos · ${esc(name)}</strong>
-        <span>${esc(company)} · ${id?'Tally '+id+' · ':''}Servicio ${esc(String(service_id||'sin vincular'))}</span>
-        <div>Desde <input aria-label="Desde" type="date" name="first" required>
-        Hasta <input aria-label="Hasta" type="date" name="last" required></div>
-        <div><button type="button" data-som-chat>Consultar WhatsApp Web</button></div>
-        <small data-chat-status>Abra un grupo en WhatsApp Web en esta ventana de Chrome.</small>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+          <label>Desde<input style="display:block" type="date" name="first" required></label>
+          <label>Hasta<input style="display:block" type="date" name="last" required></label>
+          <label style="flex:1 1 310px">Nombre exacto del grupo de WhatsApp
+            <input style="display:block;width:100%" name="chatName" value="${id===5?'INFORMACIÓN MV SOMERSET':''}" placeholder="Nombre del grupo" autocomplete="off">
+          </label>
+          <button type="button" data-som-chat>Consultar WhatsApp Web</button>
+        </div>
+        <small data-chat-status>Abra el grupo en WhatsApp Web en esta ventana de Chrome.</small>
         <div data-chat-list></div>
-        <label>Planilla cronológica (.xlsx) o respaldo de chats (.txt)
-        <input type="file" multiple accept=".xlsx,.txt" name="files"></label>
         <details><summary>Personal interno predeterminado para importar</summary><label>Personal MSL sin costo interno (un nombre completo por línea)
         <textarea name="internal" rows="4" style="width:100%">Patricia Omier
 Manfred Bolaños
 Erasmo Gómez
 Aarón Ávila</textarea></label></details>
-        <div><button type="submit" formnovalidate data-preview>Importar a la tabla</button>
+        <div><button type="submit" formnovalidate data-preview disabled>Generar planilla desde avisos</button>
         <button type="button" data-add>+ Jornada</button></div>
         <datalist id="shiftNames"></datalist>
         <datalist id="shiftPosts"><option>Filtro</option><option>Digitación</option><option>Supervisión</option><option>Bodega</option></datalist>
@@ -691,10 +693,10 @@ Aarón Ávila</textarea></label></details>
         <th>Persona</th><th>Equipo</th><th>Puesto</th><th>Fecha inicial</th><th>Entrada</th><th>Fecha final</th><th>Salida</th><th>Tipo</th><th>Horas</th><th>Costo ₡</th><th>Venta USD</th><th></th>
         </tr></thead><tbody></tbody></table></div>
         <strong data-total aria-live="polite"></strong><div data-review></div>
-        <small>USD 15 por hora-persona de ambos equipos. Costo externo: ₡3.000/h. Sin planilla, el chat solo genera propuestas parciales para revisar.</small>
-        <label><input type="checkbox" required> Confirmo las jornadas y los datos de esta operación.</label>
+        <small>USD 15 por hora-persona · Costo externo: ₡3.000/h. Revise los turnos estimados antes de exportar.</small>
+        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:16px;height:16px" required> Confirmo las jornadas y los datos de esta operación.</label>
         <div role="alert" style="color:#943d27"></div>
-        <div><button class="primary" type="submit">Generar Excel</button> <button type="button" data-close>Cerrar</button></div>
+        <div><button class="primary" type="submit">Exportar planilla Excel</button></div>
       </form>`;
       root.append(dialog);
       dialog.onclose=()=>dialog.remove();
@@ -711,17 +713,16 @@ Aarón Ávila</textarea></label></details>
         .then(r=>r.ok?r.json():[]).then(data=>data.forEach(suggest)).catch(()=>{});
       let dirty=false,imported=false,invalid=false;
       const discard=()=>!dirty||confirm('¿Descartar las jornadas sin exportar?');
-      dialog.oncancel=e=>{if(!discard())e.preventDefault();};
-      dialog.querySelector('[data-close]').onclick=()=>{if(discard())dialog.close();};
+      discardPrevious=()=>!form.inert&&discard();
       const values=tr=>[...tr.querySelectorAll('input,select')].map(el=>el.value);
-      const rows=()=>[...tbody.rows].map(tr=>{
+      const tableRows=()=>[...tbody.rows].map(tr=>{
         const [n,t,p,d,a,f,b,k]=values(tr);
         return [n,p,d+'T'+a,f+'T'+b,k,t];
       });
       const fmt=new Intl.NumberFormat('es-CR',{minimumFractionDigits:2,maximumFractionDigits:2});
       function calculate(){
         confirmBox.checked=false;
-        const people=new Map(),days=new Set(),entries=rows();
+        const people=new Map(),days=new Set(),entries=tableRows();
         let seconds=0,problem='';
         const flag=(tr,message)=>{tr.classList.add('invalid');problem ||= message;};
         entries.forEach(([n,p,start,end,k,t],i)=>{
@@ -781,35 +782,45 @@ Aarón Ávila</textarea></label></details>
       }
       tbody.oninput=()=>{dirty=true;calculate();};
       form.querySelector('[data-add]').onclick=()=>{add().focus();dirty=true;calculate();};
-      form.elements.files.onchange=()=>{imported=false;confirmBox.checked=false;};
       form.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();};
       calculate();
       const groups=new Map(),read=form.querySelector('[data-som-chat]');
       const chatStatus=form.querySelector('[data-chat-status]'),list=form.querySelector('[data-chat-list]');
       form.dataset.operation=[company,id,service_id,name].join(' / ');
-      form.dataset.vessel=name;
+      const chatName=form.elements.chatName;
+      chatName.oninput=()=>{
+        form.dataset.vessel=chatName.value.trim()||name;
+        read.disabled=!chatName.value.trim();
+      };
+      chatName.oninput();
       read.onclick=()=>{chatStatus.textContent='Instale la extensión SOM - Jornadas de Tally y recargue ambas pestañas.';};
       const renderGroups=()=>{
         imported=false;calculate();
         list.replaceChildren();
         form.querySelector('[type=checkbox]').checked=false;
-        read.textContent=groups.size?'Agregar o actualizar grupo':'Consultar WhatsApp Web';
+        preview.disabled=!groups.size;
+        read.textContent=groups.size?'Actualizar avisos':'Consultar WhatsApp Web';
         for(const [key,g] of groups){
           const row=document.createElement('div'),remove=document.createElement('button');
           row.textContent=key+' · '+g.count+' avisos'+(g.partial?' · Historial posiblemente incompleto':'')+' ';
           remove.type='button';remove.textContent='Quitar';
-          remove.onclick=()=>{groups.delete(key);renderGroups();};
+          remove.onclick=()=>{groups.delete(key);chatName.readOnly=false;renderGroups();};
           row.append(remove);list.append(row);
         }
       };
       for(const field of [form.elements.first,form.elements.last]){
-        field.onchange=()=>{groups.clear();renderGroups();chatStatus.textContent='Consulte los grupos para el nuevo período.';};
+        field.onchange=()=>{groups.clear();chatName.readOnly=false;renderGroups();chatStatus.textContent='Consulte el grupo para el nuevo período.';};
       }
       read.addEventListener('som-shift-notices',event=>{
         const g=JSON.parse(event.detail);
         if(!g.group||!g.text||current?.id!==id||api.company!==company)return;
-        groups.set(g.group,g);renderGroups();
-        chatStatus.textContent='Historial visible: '+g.oldest+' a '+g.newest+'. Solo avisos escritos. Para agregar otro grupo, ábralo en WhatsApp Web.';
+        if(!chatName.value.trim()||g.group.trim().normalize()!==chatName.value.trim().normalize()){
+          chatStatus.textContent='Grupo distinto: '+g.group+'. No se incorporaron los avisos. Revise el nombre exacto.';
+          return;
+        }
+        chatName.readOnly=true;
+        groups.clear();groups.set(g.group,g);renderGroups();
+        chatStatus.textContent='Historial visible: '+g.oldest+' a '+g.newest+'. Solo avisos escritos.';
       });
       form.onsubmit=async event=>{
         event.preventDefault();
@@ -824,18 +835,17 @@ Aarón Ávila</textarea></label></details>
           const body=new FormData(form);
           if(read.disabled)throw Error('Espere a que termine la lectura.');
           if(!dialog.open||current?.id!==id||api.company!==company)throw Error('Cambió la operación.');
-          if(!form.elements.files.files.length)body.delete('files');
           for(const [group,g] of groups){
             const label=group.replace(/[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ ._-]/g,' ').slice(0,100);
             body.append('files',new File([g.text],(g.partial?'PARCIAL - ':'')+label+'.txt',{type:'text/plain'}));
           }
           if(loading){
-            if(!body.has('files'))throw Error('Consulte WhatsApp Web o seleccione una planilla.');
+            if(!body.has('files'))throw Error('Consulte WhatsApp Web.');
             body.set('preview','true');
           }else{
-            if(body.has('files')&&!imported)throw Error('Importe los archivos a la tabla antes de exportar.');
+            if(body.has('files')&&!imported)throw Error('Genere la planilla desde los avisos antes de exportar.');
             if(!tbody.rows.length||invalid)throw Error('Complete las jornadas antes de exportar.');
-            body.set('rows',JSON.stringify(rows()));
+            body.set('rows',JSON.stringify(tableRows()));
           }
           body.set('company',company);body.set('service',String(service_id||''));
           const headers=new Headers(api.headers());
@@ -856,13 +866,14 @@ Aarón Ávila</textarea></label></details>
           if(!response.headers.get('content-type')?.includes('spreadsheetml'))throw Error('Se requiere conexión al servidor');
           if(dialog.open&&current?.id===id&&api.company===company){
             download(await response.blob(),'Jornadas '+name+' '+body.get('first')+'.xlsx');
-            dialog.close();
+            dirty=false;
           }
         }catch(error){msg.textContent=error.message;}
         finally{submit.disabled=false;form.inert=false;}
       };
-      dialog.showModal();
+      dialog.open=true;
     };
+    select.onchange();
   }};
   window.SOMTally={mount,canLeave:()=>!active||active.canLeave(),destroy:()=>{active?.destroy();active=null;},plateKey,payloadRows,pasteValue,metrics,mergeRows};
 })();

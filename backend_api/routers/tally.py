@@ -417,21 +417,30 @@ def export_workbook(p, sheets):
     return out
 
 
+def _surco_operations(cur, company, pid=None):
+    # The first eligible project is MV SOMERSET, Tally 5 / service 553.
+    cur.execute("""SELECT p.id,p.name,p.service_id,s.cliente
+        FROM tally_projects p JOIN servicios s
+          ON s.company_code=p.company_code AND p.service_id=s.consec
+        WHERE p.company_code=%s AND p.id>=5 AND p.service_id>=553
+          AND (%s::bigint IS NULL OR p.id=%s)
+          AND upper(trim(s.cliente)) IN ('EL SURCO','AGROPECUARIA EL SURCO')
+          AND EXISTS (SELECT 1 FROM tally_sheets h
+             CROSS JOIN LATERAL jsonb_array_elements(h.rows) AS line(item)
+             WHERE h.project_id=p.id AND EXISTS (
+                 SELECT 1 FROM jsonb_each_text(line.item) AS f(k,v)
+                 WHERE f.k IN ('plate','entry','exit','ticket','guide','driver','stowage','spc','seal')
+                   AND trim(f.v)<>''))
+        ORDER BY p.id DESC""",(company,pid,pid))
+    return cur.fetchall()
+
+
 @router.get("/reports/shifts/operations")
 def shift_operations(ctx=Depends(context), conn=Depends(get_db)):
     if not ctx.get("shift_admin"):
         raise HTTPException(403,"Solo administración")
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("""SELECT p.id,p.name,p.service_id,s.cliente
-            FROM tally_projects p LEFT JOIN servicios s
-              ON s.company_code=p.company_code AND p.service_id=s.consec
-            WHERE p.company_code=%s ORDER BY p.id DESC""",(ctx["company"],))
-        projects=cur.fetchall()
-        cur.execute("""SELECT 0 AS id,s.buque_contenedor AS name,s.consec AS service_id,s.cliente
-            FROM servicios s WHERE s.company_code=%s AND s.buque_contenedor IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM tally_projects p WHERE p.company_code=s.company_code
-                            AND p.service_id=s.consec) ORDER BY s.consec DESC""",(ctx["company"],))
-        return projects+cur.fetchall()
+        return _surco_operations(cur,ctx["company"])
 
 
 @router.get("/reports/shifts/people")
@@ -454,14 +463,10 @@ def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
     if not ctx.get("shift_admin") or company != ctx["company"]:
         raise HTTPException(403,"Solo administración de la empresa activa")
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        if pid==0:
-            cur.execute("""SELECT buque_contenedor AS name,consec AS service_id FROM servicios
-                           WHERE company_code=%s AND consec::text=%s""",(company,service))
-            p=cur.fetchone()
-            if not p:
-                raise HTTPException(404,"Servicio no encontrado")
-        else:
-            p=project(cur,pid,ctx)
+        matches=_surco_operations(cur,company,pid)
+        if not matches:
+            raise HTTPException(404,"Tally de El Surco no disponible")
+        p=matches[0]
         if service != str(p.get("service_id") or ""):
             raise HTTPException(409,"Cambió el servicio. Recargue el proyecto.")
     if len(files)>12:

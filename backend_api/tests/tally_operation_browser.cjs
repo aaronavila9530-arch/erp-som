@@ -26,16 +26,21 @@ async function run(){
   await page.getByText('LAURA DRIVER',{exact:true}).first().waitFor();
   assert.equal(await page.getByRole('button',{name:'Jornadas y costos'}).count(),0);
   await page.route('**/reports/shifts/people',route=>route.fulfill({json:['Ana']}));
-  await page.route('**/reports/shifts/operations',route=>route.fulfill({json:[{id:1,name:'MV LAURA',service_id:7},{id:0,name:'MV OTHER',service_id:8}]}));
+  await page.route('**/reports/shifts/operations',route=>route.fulfill({json:[{id:5,name:'MV SOMERSET',service_id:553}]}));
   await page.evaluate(()=>{const el=document.createElement('section');el.id='shiftTest';document.body.prepend(el);return SOMShifts.mount(el,{company:'TEST',headers:()=>({})});});
-  await page.locator('#shiftTest input').fill('laura');
-  await page.locator('#shiftTest select').selectOption('0');
-  await page.getByRole('button',{name:'Jornadas y costos'}).click();
-  assert.match(await page.locator('dialog[open] strong').first().innerText(),/MV LAURA/);
+  assert.equal(await page.locator('#shiftTest :modal').count(),0);
+  assert.equal(await page.locator('#shiftTest input[type=file]').count(),0);
+  assert.equal(await page.locator('#shiftTest [name=chatName]').inputValue(),'INFORMACIÓN MV SOMERSET');
   assert(await page.locator('dialog [data-som-chat]').isVisible());
   const form=page.locator('#shiftTest dialog form');
   await form.locator('[name=first]').fill('2026-01-01');
   await form.locator('[name=last]').fill('2026-01-02');
+  const notices=group=>form.locator('[data-som-chat]').evaluate((el,g)=>el.dispatchEvent(new CustomEvent('som-shift-notices',{detail:JSON.stringify({group:g,text:'Prueba',count:1})})),group);
+  await notices('OTRO GRUPO');
+  assert(await form.locator('[data-preview]').isDisabled());
+  await notices('INFORMACIÓN MV SOMERSET');
+  assert(await form.locator('[data-preview]').isEnabled());
+  await form.locator('[data-chat-list] button').click();
   await form.locator('[data-add]').click();
   for(const [key,value] of Object.entries({'Persona':'Ana','Puesto':'B1','Entrada':'18:00:00','Fecha final':'2026-01-02','Salida':'06:00:00'})){
     await form.getByLabel(key,{exact:true}).fill(value);
@@ -43,8 +48,6 @@ async function run(){
   assert.match(await form.locator('[data-total]').innerText(),/12[,.]00 horas.*180[,.]00/);
   await form.getByLabel('Equipo').selectOption('MSL');
   assert.match(await form.locator('[data-total]').innerText(),/Costo ₡0[,.]00/);
-  page.once('dialog',d=>d.accept());
-  await page.locator('dialog [data-close]').click();
   await page.locator('#shiftTest').evaluate(el=>el.remove());
   await page.getByText('16/10/2026',{exact:true}).first().waitFor();
   if(process.env.TALLY_SCROLL){
