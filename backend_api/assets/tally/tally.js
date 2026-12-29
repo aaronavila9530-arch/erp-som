@@ -633,8 +633,9 @@
   }
   function download(blob,name) {const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   window.SOMShifts={async mount(root,api){
-    root.innerHTML=`<h2>Control de Jornadas y Personal · ${esc(api.company)}</h2>
-      <label>El Surco · Operación<select aria-label="Operación" style="display:block;width:min(100%,640px)"></select></label>
+    root.innerHTML=`<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px">
+      <h2 style="margin:0;font-size:18px">Jornadas · El Surco · ${esc(api.company)}</h2>
+      <select aria-label="Operación" style="width:min(100%,460px);min-width:0"></select></div>
       <p role="status">Cargando operaciones…</p>`;
     const [select,status]=root.querySelectorAll('select,p');
     let current,rows;
@@ -660,17 +661,42 @@
       // Keep the existing Chrome reader selector, but render in the normal page flow.
       dialog.setAttribute('role','region');
       dialog.setAttribute('aria-label','Jornadas y costos');
-      dialog.style.cssText='position:static;margin:14px 0 0;padding:14px 0;border:0;border-top:1px solid #cedee3;background:transparent;width:100%;max-width:100%;color:#123346';
+      dialog.style.cssText='position:static;margin:8px 0 0;padding:0;border:0;background:transparent;width:100%;max-width:100%;color:#123346';
       dialog.innerHTML=`<style>
-        .shiftGrid {max-height:42vh;overflow:auto;border:1px solid #cedee3}
-        .shiftGrid table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
-        .shiftGrid th{position:sticky;top:0;background:#eaf4f3;text-align:left;padding:9px;z-index:1}
-        .shiftGrid td{padding:4px;border-bottom:1px solid #dae5e9}
-        .shiftGrid input,.shiftGrid select{width:auto;min-width:0;padding:5px;font:inherit}
+        .shiftTools,.shiftBar,.shiftMessages{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+        .shiftTools{align-items:end}
+        .shiftTools label{min-width:0;font-size:13px;font-weight:600}
+        .shiftBar [data-expand]{margin-left:auto}
+        .shiftMessages:empty,.shiftMessages [data-chat-list]:empty{display:none}
+        .shiftMessages{font-size:14px}
+        .shiftGrid {max-height:68vh;overflow:auto;border:1px solid #bdced6;background:white;scroll-padding:48px 0 0 222px}
+        .shiftGrid table {width:100%;border-collapse:separate;border-spacing:0;font-size:16px;white-space:nowrap}
+        .shiftGrid th{position:sticky;top:0;background:#dbefed;color:#103e43;text-align:left;padding:11px 8px;z-index:2;font-size:15px}
+        .shiftGrid td{padding:5px 4px;border-bottom:1px solid #dae5e9;font-size:16px;background:inherit}
+        .shiftGrid tr{background:white}
+        .shiftGrid tr:nth-child(even){background:#f3f8fa}
+        .shiftGrid tr:focus-within{background:#e0f6f3}
+        .shiftGrid input,.shiftGrid select,.shiftGrid button{box-sizing:border-box;width:auto;min-width:0;min-height:38px;padding:6px;font:inherit;font-size:16px}
+        .shiftGrid :is(th,td):first-child{position:sticky;left:0;z-index:1;box-shadow:1px 0 #bccfd4}
+        .shiftGrid th:first-child{z-index:3}
+        .shiftGrid input[aria-label="Persona"]{width:210px;font-weight:600}
+        .shiftGrid input[aria-label="Puesto"]{width:138px}
+        .shiftGrid tbody:empty:after{content:"Sin jornadas";display:table-cell;padding:22px 12px;color:#546879}
         .shiftGrid tr.invalid{background:#ffe4d7}
+        .shiftSheet:fullscreen{background:white;padding:12px;overflow:auto;box-sizing:border-box;align-content:start}
+        .shiftSheet:fullscreen .shiftGrid{max-height:calc(100dvh - 125px)}
+        .shiftSheet [data-total]{font-size:16px;line-height:1.45}
+        .shiftSheet [data-review]:empty,.shiftSheet [role=alert]:empty{display:none}
+        @media(max-width:600px){
+          .shiftGrid td:first-child{position:static}
+          .shiftGrid th:first-child{left:auto}
+          .shiftGrid{scroll-padding-left:0}
+          .shiftBar [data-expand]{margin-left:0}
+        }
         .shiftGrid td:nth-last-child(-n+4){text-align:right;font-variant-numeric:tabular-nums}
-      </style><form style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px">
-        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+      </style><form class="shiftSheet" style="display:grid;grid-template-columns:minmax(0,1fr);gap:7px">
+        <details open data-settings><summary style="cursor:pointer;font-weight:600">Fechas y WhatsApp</summary>
+        <div class="shiftTools">
           <label>Desde<input style="display:block" type="date" name="first" required></label>
           <label>Hasta<input style="display:block" type="date" name="last" required></label>
           <label style="flex:1 1 310px">Nombre exacto del grupo de WhatsApp
@@ -679,14 +705,16 @@
           <button type="button" data-som-chat>Consultar WhatsApp Web</button>
         </div>
         <small data-chat-status>Abra el grupo en WhatsApp Web en esta ventana de Chrome.</small>
-        <div data-chat-list></div>
         <details><summary>Personal interno predeterminado para importar</summary><label>Personal MSL sin costo interno (un nombre completo por línea)
         <textarea name="internal" rows="4" style="width:100%">Patricia Omier
 Manfred Bolaños
 Erasmo Gómez
 Aarón Ávila</textarea></label></details>
-        <div><button type="submit" formnovalidate data-preview disabled>Generar planilla desde avisos</button>
-        <button type="button" data-add>+ Jornada</button></div>
+        </details>
+        <div class="shiftBar"><button type="button" data-add>+ Jornada</button>
+        <button type="submit" formnovalidate data-preview disabled>Generar planilla desde avisos</button>
+        <div class="shiftMessages"><div data-chat-list></div></div>
+        <button type="button" data-expand>Ampliar tabla</button></div>
         <datalist id="shiftNames"></datalist>
         <datalist id="shiftPosts"><option>Filtro</option><option>Digitación</option><option>Supervisión</option><option>Bodega</option></datalist>
         <div class="shiftGrid"><table><thead><tr>
@@ -701,6 +729,20 @@ Aarón Ávila</textarea></label></details>
       root.append(dialog);
       dialog.onclose=()=>dialog.remove();
       const form=dialog.querySelector('form');
+      const settings=form.querySelector('[data-settings]'),expand=form.querySelector('[data-expand]');
+      const compact=()=>{
+        settings.open=false;
+        settings.querySelector('summary').textContent='Fechas y WhatsApp · '+[form.elements.first.value,form.elements.last.value].filter(Boolean).join(' al ');
+      };
+      settings.ontoggle=()=>{if(settings.open)settings.querySelector('summary').textContent='Fechas y WhatsApp';};
+      expand.hidden=!document.fullscreenEnabled;
+      expand.onclick=async()=>{
+        try{
+          if(document.fullscreenElement===form)await document.exitFullscreen();
+          else{compact();await form.requestFullscreen();form.scrollTop=0;}
+        }catch{form.querySelector('[role=alert]').textContent='El navegador no permite pantalla completa.';}
+      };
+      form.onfullscreenchange=()=>{expand.textContent=document.fullscreenElement===form?'Salir de pantalla completa':'Ampliar tabla';};
       const tbody=form.querySelector('tbody'),total=form.querySelector('[data-total]');
       const names=form.querySelector('#shiftNames'),preview=form.querySelector('[data-preview]');
       const confirmBox=form.querySelector('[type=checkbox]');
@@ -860,6 +902,7 @@ Aarón Ávila</textarea></label></details>
             const data=await response.json();
             tbody.replaceChildren();
             data.rows.forEach(add);dirty=false;imported=true;calculate();
+            if(data.rows.length)compact();
             form.querySelector('[data-review]').textContent=data.issues.join(' ');
             return;
           }
