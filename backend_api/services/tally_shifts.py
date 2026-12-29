@@ -119,6 +119,8 @@ def infer(notes, first, last, internal, issues):
     events=[]
     result={}
     close=None
+    if notes and not any(re.search(r'\bb(?:odega)?\s*(?:numero|#)?\s*0*\d+\b',key(file)) for file,*_ in notes):
+        issues.append('Sin chats individuales de bodega. Si existen, agregue los grupos antes de liquidar las jornadas.')
     def hold(text):
         m=re.search(r'\bb(?:odega)?\s*(?:numero|#)?\s*0*(\d+)\b',key(text))
         return 'B'+m[1] if m else ''

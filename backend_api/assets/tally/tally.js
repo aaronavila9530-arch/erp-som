@@ -712,6 +712,7 @@ Erasmo Gómez
 Aarón Ávila</textarea></label></details>
         </details>
         <div class="shiftBar"><button type="button" data-add>+ Jornada</button>
+        <button type="button" data-another hidden>+ Grupo de WhatsApp</button>
         <button type="submit" formnovalidate data-preview disabled>Generar planilla desde avisos</button>
         <div class="shiftMessages"><div data-chat-list></div></div>
         <button type="button" data-expand>Ampliar tabla</button></div>
@@ -830,9 +831,16 @@ Aarón Ávila</textarea></label></details>
       const chatStatus=form.querySelector('[data-chat-status]'),list=form.querySelector('[data-chat-list]');
       form.dataset.operation=[company,id,service_id,name].join(' / ');
       const chatName=form.elements.chatName;
+      const another=form.querySelector('[data-another]');
+      another.onclick=()=>{
+        settings.open=true;
+        chatName.value='';chatName.oninput();chatName.focus();
+        chatStatus.textContent='Abra el grupo de la bodega en WhatsApp Web e indique el nombre exacto.';
+      };
       chatName.oninput=()=>{
         form.dataset.vessel=chatName.value.trim()||name;
         read.disabled=!chatName.value.trim();
+        read.textContent=groups.has(chatName.value.trim().normalize())?'Actualizar avisos':'Consultar WhatsApp Web';
       };
       chatName.oninput();
       read.onclick=()=>{chatStatus.textContent='Instale la extensión SOM - Jornadas de Tally y recargue ambas pestañas.';};
@@ -841,7 +849,8 @@ Aarón Ávila</textarea></label></details>
         list.replaceChildren();
         form.querySelector('[type=checkbox]').checked=false;
         preview.disabled=!groups.size;
-        read.textContent=groups.size?'Actualizar avisos':'Consultar WhatsApp Web';
+        another.hidden=!groups.size;
+        chatName.oninput();
         for(const [key,g] of groups){
           const row=document.createElement('div'),remove=document.createElement('button');
           row.textContent=key+' · '+g.count+' avisos'+(g.partial?' · Historial posiblemente incompleto':'')+' ';
@@ -860,8 +869,17 @@ Aarón Ávila</textarea></label></details>
           chatStatus.textContent='Grupo distinto: '+g.group+'. No se incorporaron los avisos. Revise el nombre exacto.';
           return;
         }
-        chatName.readOnly=true;
-        groups.clear();groups.set(g.group,g);renderGroups();
+        const groupKey=g.group.trim().normalize();
+        const previous=groups.get(groupKey);
+        if(previous&&g.partial){
+          const split=text=>text.split(/\n(?=\d{2}\/\d{2}\/\d{4}, \d\d:\d\d)/);
+          const messages=new Set([...split(previous.text),...split(g.text)]);
+          g.text=[...messages].join('\n');g.count=messages.size;
+        }
+        groups.set(groupKey,g);renderGroups();
+        if(!dirty&&tbody.rows.length){
+          setTimeout(()=>{if(dialog.isConnected&&!dirty&&!read.disabled&&!imported&&groups.get(groupKey)===g)form.requestSubmit(preview);},0);
+        }
         chatStatus.textContent='Historial visible: '+g.oldest+' a '+g.newest+'. Solo avisos escritos.';
       });
       form.onsubmit=async event=>{
@@ -877,15 +895,16 @@ Aarón Ávila</textarea></label></details>
           const body=new FormData(form);
           if(read.disabled)throw Error('Espere a que termine la lectura.');
           if(!dialog.open||current?.id!==id||api.company!==company)throw Error('Cambió la operación.');
+          let fileIndex=0;
           for(const [group,g] of groups){
             const label=group.replace(/[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ ._-]/g,' ').slice(0,100);
-            body.append('files',new File([g.text],(g.partial?'PARCIAL - ':'')+label+'.txt',{type:'text/plain'}));
+            body.append('files',new File([g.text],(g.partial?'PARCIAL - ':'')+(++fileIndex)+' - '+label+'.txt',{type:'text/plain'}));
           }
           if(loading){
             if(!body.has('files'))throw Error('Consulte WhatsApp Web.');
             body.set('preview','true');
           }else{
-            if(body.has('files')&&!imported)throw Error('Genere la planilla desde los avisos antes de exportar.');
+            if(body.has('files')&&!imported)throw Error('Hay cambios en los grupos. Genere la planilla desde los avisos antes de exportar.');
             if(!tbody.rows.length||invalid)throw Error('Complete las jornadas antes de exportar.');
             body.set('rows',JSON.stringify(tableRows()));
           }
@@ -900,6 +919,7 @@ Aarón Ávila</textarea></label></details>
           }
           if(loading){
             const data=await response.json();
+            if(!data.rows.length&&tbody.rows.length)throw Error('No se detectaron nuevas jornadas. Se conserva la tabla anterior para revisión.');
             tbody.replaceChildren();
             data.rows.forEach(add);dirty=false;imported=true;calculate();
             if(data.rows.length)compact();

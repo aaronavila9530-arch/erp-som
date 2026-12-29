@@ -40,6 +40,12 @@ async function run(){
   assert(await form.locator('[data-preview]').isDisabled());
   await notices('INFORMACIÓN MV SOMERSET');
   assert(await form.locator('[data-preview]').isEnabled());
+  await form.locator('[data-another]').click();
+  await form.locator('[name=chatName]').fill('Bodega 1');
+  await notices('Bodega 1');
+  await notices('Bodega 1');
+  assert.equal(await form.locator('[data-chat-list] button').count(),2);
+  await form.locator('[data-chat-list] button').first().click();
   await form.locator('[data-chat-list] button').click();
   await form.locator('[data-add]').click();
   for(const [key,value] of Object.entries({'Persona':'Ana','Puesto':'B1','Entrada':'18:00:00','Fecha final':'2026-01-02','Salida':'06:00:00'})){
