@@ -11,6 +11,18 @@ from services.tally_shifts import build
 
 
 class ShiftTests(unittest.TestCase):
+    def test_table_roundtrip(self):
+        rows=[['Isa','B1','2026-01-01T18:00:00','2026-01-02T06:00:00','Principal','MSL'],
+              ['Isa','B2','2026-01-01T19:00:00','2026-01-01T20:00:00','Doble','MSL']]
+        args=date(2026,1,1),date(2026,1,2),''
+        buf=build('Test',[],*args,edited=rows)
+        book=load_workbook(buf)
+        self.assertEqual(book['Factura']['D3'].value,12)
+        self.assertEqual(book['Personal']['B3'].value,'MSL')
+        self.assertEqual(build('Test',[('test.xlsx',buf.getvalue())],*args,preview=True)['rows'],rows)
+        with self.assertRaisesRegex(ValueError,'superpuestos'):
+            build('Test',[],*args,edited=rows+[rows[0]])
+
     def report(self, rows=(), chats=()):
         files=list(chats)
         if rows:

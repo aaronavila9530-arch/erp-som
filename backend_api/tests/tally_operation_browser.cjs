@@ -25,13 +25,25 @@ async function run(){
   assert.equal(await page.evaluate(()=>SOMTally.metrics([{stowage:'con secutivo #12'}]).max),12);
   await page.getByText('LAURA DRIVER',{exact:true}).first().waitFor();
   assert.equal(await page.getByRole('button',{name:'Jornadas y costos'}).count(),0);
+  await page.route('**/reports/shifts/people',route=>route.fulfill({json:['Ana']}));
   await page.route('**/reports/shifts/operations',route=>route.fulfill({json:[{id:1,name:'MV LAURA',service_id:7},{id:0,name:'MV OTHER',service_id:8}]}));
   await page.evaluate(()=>{const el=document.createElement('section');el.id='shiftTest';document.body.prepend(el);return SOMShifts.mount(el,{company:'TEST',headers:()=>({})});});
   await page.locator('#shiftTest input').fill('laura');
   await page.locator('#shiftTest select').selectOption('0');
   await page.getByRole('button',{name:'Jornadas y costos'}).click();
-  assert.match(await page.locator('dialog[open] strong').innerText(),/MV LAURA/);
+  assert.match(await page.locator('dialog[open] strong').first().innerText(),/MV LAURA/);
   assert(await page.locator('dialog [data-som-chat]').isVisible());
+  const form=page.locator('#shiftTest dialog form');
+  await form.locator('[name=first]').fill('2026-01-01');
+  await form.locator('[name=last]').fill('2026-01-02');
+  await form.locator('[data-add]').click();
+  for(const [key,value] of Object.entries({'Persona':'Ana','Puesto':'B1','Entrada':'18:00:00','Fecha final':'2026-01-02','Salida':'06:00:00'})){
+    await form.getByLabel(key,{exact:true}).fill(value);
+  }
+  assert.match(await form.locator('[data-total]').innerText(),/12[,.]00 horas.*180[,.]00/);
+  await form.getByLabel('Equipo').selectOption('MSL');
+  assert.match(await form.locator('[data-total]').innerText(),/Costo ₡0[,.]00/);
+  page.once('dialog',d=>d.accept());
   await page.locator('dialog [data-close]').click();
   await page.locator('#shiftTest').evaluate(el=>el.remove());
   await page.getByText('16/10/2026',{exact:true}).first().waitFor();

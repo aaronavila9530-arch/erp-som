@@ -434,9 +434,20 @@ def shift_operations(ctx=Depends(context), conn=Depends(get_db)):
         return projects+cur.fetchall()
 
 
+@router.get("/reports/shifts/people")
+def shift_people(ctx=Depends(context), conn=Depends(get_db)):
+    if not ctx.get("shift_admin"):
+        raise HTTPException(403,"Solo administración")
+    with conn.cursor() as cur:
+        cur.execute("""SELECT DISTINCT trim(concat_ws(' ',nombre,apellidos)) FROM empleados
+                       WHERE company_code=%s AND coalesce(activo,true) ORDER BY 1""",(ctx["company"],))
+        return [row[0] for row in cur.fetchall() if row[0]]
+
+
 @router.post("/reports/shifts/{pid}")
 def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
-           internal: str = Form("",max_length=4000), files: list[UploadFile] = File(...),
+           internal: str = Form("",max_length=4000), files: list[UploadFile] = File(default=[]),
+           preview: bool = Form(False), rows: str = Form("",max_length=1000000),
            company: str = Form(...), service: str = Form(""),
            ctx=Depends(context), conn=Depends(get_db)):
     from services.tally_shifts import build
@@ -468,7 +479,15 @@ def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
         data.append((name,raw))
     try:
         source=f"Tally {pid} / " if pid else ""
-        result=build(f"{company} / {p['name']} / {source}Servicio {service}",data,first,last,internal)
+        from pydantic import TypeAdapter, ValidationError
+        try:
+            edited=TypeAdapter(list[tuple[str,str,str,str,str,str]]).validate_json(rows) if rows else None
+        except ValidationError:
+            raise ValueError("Revise los datos de la tabla")
+        result=build(f"{company} / {p['name']} / {source}Servicio {service}",data,first,last,internal,
+                     preview=preview,edited=edited)
+        if preview:
+            return result
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from exc
     except Exception as exc:

@@ -15,7 +15,7 @@ def key(text):
     return ' '.join(unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode().lower().split())
 
 
-def read_plan(raw):
+def read_plan(raw, teams=None):
     with ZipFile(BytesIO(raw)) as z:
         if sum(f.file_size for f in z.infolist()) > 40_000_000:
             raise ValueError('Planilla demasiado grande')
@@ -28,13 +28,22 @@ def read_plan(raw):
         if not found:
             if 'Personal' in row and 'Ingreso' in row and 'Tipo' in row:
                 offset = row.index('Personal')
+                compact = row[offset+1:offset+4] == ('Puesto','Ingreso','Salida')
+                team_col = row.index('Equipo') if 'Equipo' in row else None
                 found = True
             continue
-        name, area, post, start, end, kind = row[offset:offset+6]
+        if compact:
+            name,post,start,end,kind = row[offset:offset+5]
+            area = None
+        else:
+            name, area, post, start, end, kind = row[offset:offset+6]
         if not any((name,area,post,start,end,kind)) or key(name).startswith(('total de horas','cada persona se cuenta')):
             continue
         if not name or not post or kind not in ('Principal','Doble') or not all(isinstance(x, datetime) for x in (start,end)):
             raise ValueError(f'Revise la fila {i} de Planilla')
+        if teams is not None and team_col is not None and row[team_col] in ('MSL','Magally'):
+            if teams.setdefault(key(name),row[team_col])!=row[team_col]:
+                raise ValueError(f'Equipos distintos para {name}')
         yield str(name).strip(), str(post), start, end, kind, f'Fila {i}: {row[offset+9] or ""}'
     if not found:
         raise ValueError('Se requiere el formato Planilla cronológica con Personal, Puesto, Ingreso, Salida y Tipo')
@@ -293,26 +302,48 @@ def infer(notes, first, last, internal, issues):
     return sorted(result.values(),key=lambda row:row[2])
 
 
-def build(label, files, first, last, internal, rate=3000):
+def build(label, files, first, last, internal, rate=3000, *, preview=False, edited=None):
     plans = [raw for name,raw in files if name.lower().endswith('.xlsx')]
     if len(plans)>1 or last<first or (last-first).days>92:
         raise ValueError('Seleccione una sola planilla y un período de hasta 93 días')
     notes = sorted(chats([(n,r) for n,r in files if n.lower().endswith('.txt')], first,last),key=lambda x:x[1])
-    entries = list(read_plan(plans[0])) if plans else []
-    if not entries and not notes:
+    saved_teams={}
+    entries = list(read_plan(plans[0],saved_teams)) if plans else []
+    if not entries and not notes and edited is None:
         raise ValueError('No se encontraron jornadas ni avisos en el período')
     if len(notes)>5000:
         raise ValueError('Reduzca el período de los chats')
     staff={key(x) for x in internal.splitlines() if x.strip()}
+    for person,team in saved_teams.items():
+        (staff.add if team=='MSL' else staff.discard)(person)
     people={}
     blocks={}
     issues=[]
-    if not plans:
+    if not plans and notes:
         entries=infer(notes,first,last,internal,issues)
         issues.append('Se estiman relevos a las 06/18 y digitación 08/20 si el aviso está a 30 minutos o menos. Revisar con los avisos originales.')
     for filename,_ in files:
         if filename.startswith('PARCIAL - '):
             issues.append('Historial posiblemente incompleto: '+filename)
+    if preview:
+        return dict(rows=[[n,p,a.isoformat(timespec='seconds'),b.isoformat(timespec='seconds'),k,
+                           'MSL' if key(n) in staff else 'Magally'] for n,p,a,b,k,_ in entries],issues=issues)
+    if edited is not None:
+        if not 1<=len(edited)<=5000:
+            raise ValueError('Revise la cantidad de jornadas')
+        entries=[]
+        teams={}
+        for i,(n,p,a,b,k,t) in enumerate(edited,1):
+            n,p=n.strip(),p.strip()
+            if not key(n) or not p or k not in ('Principal','Doble') or t not in ('MSL','Magally'):
+                raise ValueError(f'Revise la fila {i}')
+            if teams.setdefault(key(n),t)!=t:
+                raise ValueError('Equipos distintos para '+n)
+            dates=[datetime.fromisoformat(v) for v in (a,b)]
+            if any(d.tzinfo or d.microsecond for d in dates):
+                raise ValueError('Use horas locales con precisión de segundos')
+            entries.append((n,p,*dates,k,f'Tabla revisada · fila {i} · {t}'))
+        staff={n for n,t in teams.items() if t=='MSL'}
     book=Workbook()
     book.remove(book.active)
     def tab(title,headers,widths):
@@ -327,7 +358,7 @@ def build(label, files, first, last, internal, rate=3000):
         return sh
     bill=tab('Factura',['Línea','Código','Detalle del producto','Cant. (h)','Unidad','Precio USD','Monto USD','Descuento','Total USD'],[12,14,66,16,16,16,17,15,17])
     summary=tab('Personal',['Nombre','Equipo','Horas','Costo CRC','Horas dobles sin cobro'],[32,20,20,22,26])
-    detail=tab('Planilla',['Personal','Puesto','Ingreso','Salida','Tipo','Horas','Origen / criterio'],[32,24,24,24,16,16,84])
+    detail=tab('Planilla',['Personal','Puesto','Ingreso','Salida','Tipo','Horas','Origen / criterio','Equipo'],[32,24,24,24,16,16,84,16])
     check=tab('Control',['Estado','Observación'],[26,105])
     evidence=tab('Avisos',['Archivo','Hora del aviso','Remitente','Mensaje para revisión'],[39,24,28,90])
     for note in notes:
@@ -356,7 +387,7 @@ def build(label, files, first, last, internal, rate=3000):
                     letter=get_column_letter(j)
                     annex.column_dimensions[letter].width=max(22,annex.column_dimensions[letter].width,min(75,len(str(item.value))+2))
         source_book.close()
-    if not plans:
+    if not plans and notes:
         issues.append('Solo chat: propuestas parciales por remitente. Verificar identidades, listas colectivas y horas en Avisos. No facturar sin planilla validada.')
     if not staff:
         issues.append('Sin personal interno indicado. Verifique la tarifa en colones.')
@@ -367,7 +398,7 @@ def build(label, files, first, last, internal, rate=3000):
         spans=people.setdefault(person,[])
         if kind=='Principal' and any(start<b and end>a for a,b in spans):
             raise ValueError('Turnos principales superpuestos: '+name)
-        detail.append([name,post,start,end,kind,(end-start).total_seconds()/86400,source])
+        detail.append([name,post,start,end,kind,(end-start).total_seconds()/86400,source,'MSL' if person in staff else 'Magally'])
         if kind=='Doble':
             continue
         spans.append((start,end))
@@ -440,7 +471,7 @@ def build(label, files, first, last, internal, rate=3000):
     for sh in book:
         for row in sh:
             for cell in row:
-                if cell.data_type=='f' and not (sh==bill and cell.column in (4,7,8,9) or sh==summary and cell.column==4):
+                if cell.data_type=='f' and not (sh==bill and cell.column in (4,7,8,9) or sh==summary and cell.column in (4,5)):
                     cell.data_type='s'
                 if cell.row<3:
                     cell.fill=PatternFill('solid',fgColor='155D58')

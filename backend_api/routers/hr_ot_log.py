@@ -493,10 +493,11 @@ def list_ot_logs(
 
     cur.execute(
         f"""
-        SELECT *
+        SELECT *, to_char(created_at AT TIME ZONE current_setting('TimeZone')
+                          AT TIME ZONE 'America/Costa_Rica','YYYY-MM') AS mes_envio
         FROM hr_ot_log
         WHERE {where_sql}
-        ORDER BY fecha_inicio DESC
+        ORDER BY fecha_inicio DESC, id DESC
         LIMIT %s OFFSET %s
         """,
         params + [page_size, offset]

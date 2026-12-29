@@ -659,8 +659,16 @@
       if(!current)return;
       const {id,name,service_id}=current,company=api.company;
       const dialog=document.createElement('dialog');
-      dialog.style.cssText='border:1px solid #aac4cf;border-radius:6px;width:min(480px,88vw);color:#123346';
-      dialog.innerHTML=`<form style="display:grid;gap:12px">
+      dialog.style.cssText='border:1px solid #aac4cf;border-radius:6px;width:min(1380px,94vw);color:#123346;max-height:90vh';
+      dialog.innerHTML=`<style>
+        .shiftGrid {max-height:42vh;overflow:auto;border:1px solid #cedee3}
+        .shiftGrid table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+        .shiftGrid th{position:sticky;top:0;background:#eaf4f3;text-align:left;padding:9px;z-index:1}
+        .shiftGrid td{padding:4px;border-bottom:1px solid #dae5e9}
+        .shiftGrid input,.shiftGrid select{width:auto;min-width:0;padding:5px;font:inherit}
+        .shiftGrid tr.invalid{background:#ffe4d7}
+        .shiftGrid td:nth-last-child(-n+4){text-align:right;font-variant-numeric:tabular-nums}
+      </style><form style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px">
         <strong>Jornadas y costos · ${esc(name)}</strong>
         <span>${esc(company)} · ${id?'Tally '+id+' · ':''}Servicio ${esc(String(service_id||'sin vincular'))}</span>
         <div>Desde <input aria-label="Desde" type="date" name="first" required>
@@ -670,26 +678,119 @@
         <div data-chat-list></div>
         <label>Planilla cronológica (.xlsx) o respaldo de chats (.txt)
         <input type="file" multiple accept=".xlsx,.txt" name="files"></label>
-        <label>Personal MSL sin costo interno (un nombre completo por línea)
+        <details><summary>Personal interno predeterminado para importar</summary><label>Personal MSL sin costo interno (un nombre completo por línea)
         <textarea name="internal" rows="4" style="width:100%">Patricia Omier
 Manfred Bolaños
 Erasmo Gómez
-Aarón Ávila</textarea></label>
+Aarón Ávila</textarea></label></details>
+        <div><button type="submit" formnovalidate data-preview>Importar a la tabla</button>
+        <button type="button" data-add>+ Jornada</button></div>
+        <datalist id="shiftNames"></datalist>
+        <datalist id="shiftPosts"><option>Filtro</option><option>Digitación</option><option>Supervisión</option><option>Bodega</option></datalist>
+        <div class="shiftGrid"><table><thead><tr>
+        <th>Persona</th><th>Equipo</th><th>Puesto</th><th>Fecha inicial</th><th>Entrada</th><th>Fecha final</th><th>Salida</th><th>Tipo</th><th>Horas</th><th>Costo ₡</th><th>Venta USD</th><th></th>
+        </tr></thead><tbody></tbody></table></div>
+        <strong data-total aria-live="polite"></strong><div data-review></div>
         <small>USD 15 por hora-persona de ambos equipos. Costo externo: ₡3.000/h. Sin planilla, el chat solo genera propuestas parciales para revisar.</small>
-        <label><input type="checkbox" required> Confirmo que los archivos corresponden a esta operación.</label>
+        <label><input type="checkbox" required> Confirmo las jornadas y los datos de esta operación.</label>
         <div role="alert" style="color:#943d27"></div>
         <div><button class="primary" type="submit">Generar Excel</button> <button type="button" data-close>Cerrar</button></div>
       </form>`;
       root.append(dialog);
       dialog.onclose=()=>dialog.remove();
-      dialog.querySelector('[data-close]').onclick=()=>dialog.close();
       const form=dialog.querySelector('form');
+      const tbody=form.querySelector('tbody'),total=form.querySelector('[data-total]');
+      const names=form.querySelector('#shiftNames'),preview=form.querySelector('[data-preview]');
+      const confirmBox=form.querySelector('[type=checkbox]');
+      const norm=v=>v.normalize('NFKD').replace(/[^\x00-\x7F]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+      function suggest(name){
+        if(name&&![...names.options].some(o=>o.value===name))names.append(new Option(name,name));
+      }
+      form.elements.internal.value.split('\n').forEach(suggest);
+      fetch('/reports/shifts/people',{headers:api.headers(),cache:'no-store'})
+        .then(r=>r.ok?r.json():[]).then(data=>data.forEach(suggest)).catch(()=>{});
+      let dirty=false,imported=false,invalid=false;
+      const discard=()=>!dirty||confirm('¿Descartar las jornadas sin exportar?');
+      dialog.oncancel=e=>{if(!discard())e.preventDefault();};
+      dialog.querySelector('[data-close]').onclick=()=>{if(discard())dialog.close();};
+      const values=tr=>[...tr.querySelectorAll('input,select')].map(el=>el.value);
+      const rows=()=>[...tbody.rows].map(tr=>{
+        const [n,t,p,d,a,f,b,k]=values(tr);
+        return [n,p,d+'T'+a,f+'T'+b,k,t];
+      });
+      const fmt=new Intl.NumberFormat('es-CR',{minimumFractionDigits:2,maximumFractionDigits:2});
+      function calculate(){
+        confirmBox.checked=false;
+        const people=new Map(),days=new Set(),entries=rows();
+        let seconds=0,problem='';
+        const flag=(tr,message)=>{tr.classList.add('invalid');problem ||= message;};
+        entries.forEach(([n,p,start,end,k,t],i)=>{
+          const tr=tbody.rows[i],who=norm(n),a=Date.parse(start+'Z'),b=Date.parse(end+'Z'),s=(b-a)/1000;
+          tr.classList.remove('invalid');
+          const ok=s>0&&s<=86400&&start.slice(0,10)>=form.elements.first.value&&end.slice(0,10)<=form.elements.last.value;
+          const billable=k==='Principal'&&ok?s:0;
+          tr.cells[8].textContent=ok?fmt.format(s/3600):'—';
+          tr.cells[9].textContent=fmt.format(t==='MSL'?0:billable*3000/3600);
+          tr.cells[10].textContent=fmt.format(billable/240);
+          if(!ok||!who||!p.trim()){flag(tr,'Revise persona, puesto y fechas dentro del período.');return;}
+          if(!people.has(who))people.set(who,{t,spans:[],double:[],s:0});
+          const person=people.get(who);
+          if(person.t!==t)flag(tr,'La misma persona tiene equipos distintos.');
+          if(k==='Doble'){person.double.push({a,b,tr});return;}
+          if(person.spans.some(x=>a<x.b&&b>x.a))flag(tr,'Jornadas superpuestas para '+n);
+          person.spans.push({a,b});person.s+=s;seconds+=s;
+          days.add(start.slice(0,10));
+        });
+        let cents=0;
+        for(const person of people.values()){
+          if(person.t!=='MSL')cents+=Math.round(person.s*300000/3600);
+          for(const x of person.double)if(!person.spans.some(y=>y.a<=x.a&&x.b<=y.b))flag(x.tr,'Cobertura doble sin jornada principal.');
+        }
+        invalid=!!problem;
+        total.textContent=problem||[people.size+' personas',days.size+' días de ingreso',fmt.format(seconds/3600)+' horas facturables','Costo ₡'+fmt.format(cents/100),'Venta USD '+fmt.format(Math.round(seconds*100/240)/100)].join('  ·  ');
+      }
+      function add([n='',p='',a='',b='',k='Principal',t='Magally']=[]){
+        const tr=tbody.insertRow();
+        function field(title,type,value,options){
+          const el=document.createElement(options?'select':'input');
+          if(options)options.forEach(v=>el.add(new Option(v,v)));
+          else el.type=type;
+          if(type==='time')el.step=1;
+          el.value=value;el.required=true;el.setAttribute('aria-label',title);
+          tr.insertCell().append(el);return el;
+        }
+        const person=field('Persona','text',n);person.setAttribute('list','shiftNames');suggest(n);
+        const team=field('Equipo','',t,['MSL','Magally']);
+        person.onchange=()=>{
+          suggest(person.value);
+          const other=[...tbody.rows].find(r=>r!==tr&&norm(values(r)[0])===norm(person.value));
+          team.value=other?values(other)[1]:form.elements.internal.value.split('\n').some(x=>norm(x)===norm(person.value))?'MSL':'Magally';
+          calculate();
+        };
+        const post=field('Puesto','text',p);post.setAttribute('list','shiftPosts');post.size=12;
+        const date=field('Fecha inicial','date',a.slice(0,10)||form.elements.first.value);
+        field('Entrada','time',a.slice(11));
+        const end=field('Fecha final','date',b.slice(0,10)||date.value);
+        date.onchange=()=>{if(!end.value||end.value<date.value)end.value=date.value;calculate();};
+        field('Salida','time',b.slice(11));
+        field('Tipo','',k,['Principal','Doble']);
+        for(let j=0;j<3;j++)tr.insertCell();
+        const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.title='Quitar jornada';
+        remove.onclick=()=>{tr.remove();dirty=true;calculate();};tr.insertCell().append(remove);
+        return person;
+      }
+      tbody.oninput=()=>{dirty=true;calculate();};
+      form.querySelector('[data-add]').onclick=()=>{add().focus();dirty=true;calculate();};
+      form.elements.files.onchange=()=>{imported=false;confirmBox.checked=false;};
+      form.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault();};
+      calculate();
       const groups=new Map(),read=form.querySelector('[data-som-chat]');
       const chatStatus=form.querySelector('[data-chat-status]'),list=form.querySelector('[data-chat-list]');
       form.dataset.operation=[company,id,service_id,name].join(' / ');
       form.dataset.vessel=name;
       read.onclick=()=>{chatStatus.textContent='Instale la extensión SOM - Jornadas de Tally y recargue ambas pestañas.';};
       const renderGroups=()=>{
+        imported=false;calculate();
         list.replaceChildren();
         form.querySelector('[type=checkbox]').checked=false;
         read.textContent=groups.size?'Agregar o actualizar grupo':'Consultar WhatsApp Web';
@@ -712,9 +813,12 @@ Aarón Ávila</textarea></label>
       });
       form.onsubmit=async event=>{
         event.preventDefault();
-        const submit=form.querySelector('[type=submit]'),msg=form.querySelector('[role=alert]');
+        const submit=form.querySelector('.primary'),msg=form.querySelector('[role=alert]');
+        const loading=event.submitter===preview;
+        if(loading&&(!form.elements.first.reportValidity()||!form.elements.last.reportValidity()||!discard()))return;
         if(submit.disabled)return;
         submit.disabled=true;
+        form.inert=true;
         msg.textContent='';
         try{
           const body=new FormData(form);
@@ -725,7 +829,14 @@ Aarón Ávila</textarea></label>
             const label=group.replace(/[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ ._-]/g,' ').slice(0,100);
             body.append('files',new File([g.text],(g.partial?'PARCIAL - ':'')+label+'.txt',{type:'text/plain'}));
           }
-          if(!body.has('files'))throw Error('Consulte WhatsApp Web o seleccione una planilla.');
+          if(loading){
+            if(!body.has('files'))throw Error('Consulte WhatsApp Web o seleccione una planilla.');
+            body.set('preview','true');
+          }else{
+            if(body.has('files')&&!imported)throw Error('Importe los archivos a la tabla antes de exportar.');
+            if(!tbody.rows.length||invalid)throw Error('Complete las jornadas antes de exportar.');
+            body.set('rows',JSON.stringify(rows()));
+          }
           body.set('company',company);body.set('service',String(service_id||''));
           const headers=new Headers(api.headers());
           headers.delete('Content-Type');
@@ -735,13 +846,20 @@ Aarón Ávila</textarea></label>
             const detail=(await response.json().catch(()=>({}))).detail;
             throw Error(typeof detail==='string'?detail:'No se pudo generar la planilla');
           }
+          if(loading){
+            const data=await response.json();
+            tbody.replaceChildren();
+            data.rows.forEach(add);dirty=false;imported=true;calculate();
+            form.querySelector('[data-review]').textContent=data.issues.join(' ');
+            return;
+          }
           if(!response.headers.get('content-type')?.includes('spreadsheetml'))throw Error('Se requiere conexión al servidor');
           if(dialog.open&&current?.id===id&&api.company===company){
             download(await response.blob(),'Jornadas '+name+' '+body.get('first')+'.xlsx');
             dialog.close();
           }
         }catch(error){msg.textContent=error.message;}
-        finally{submit.disabled=false;}
+        finally{submit.disabled=false;form.inert=false;}
       };
       dialog.showModal();
     };

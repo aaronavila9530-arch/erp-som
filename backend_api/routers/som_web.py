@@ -983,7 +983,7 @@ def som_web_home() -> HTMLResponse:
     .hr-hours-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     .hr-hours-selection { border:1px solid #d7e1ec; border-radius:8px; background:#f8fbfe; padding:10px; margin:10px 0; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; color:#52637a; }
     .hr-hours-selection label { display:flex; align-items:center; gap:7px; font-weight:800; color:#334155; }
-    .hr-hours-filters { display:grid; grid-template-columns:repeat(4,minmax(160px,1fr)) auto; gap:8px; align-items:end; margin:10px 0; }
+    .hr-hours-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; align-items:end; margin:10px 0; }
     .hr-hours-filters label { display:grid; gap:4px; color:#475569; font-size:12px; font-weight:800; text-transform:uppercase; }
     .hr-hours-filters button { height:38px; }
     .hr-hours-table { margin-top:12px; }
@@ -1474,7 +1474,7 @@ def som_web_home() -> HTMLResponse:
   <script src="/report-links/assets/admin.js?v=cargo2"></script>
   <script src="/som/tally-assets/tabulator.min.js?v=1"></script>
   <script src="/som/tally-assets/papaparse.min.js?v=1"></script>
-  <script src="/som/tally-assets/tally.js?v=shifts2"></script>
+  <script src="/som/tally-assets/tally.js?v=shifts3"></script>
   <link rel="stylesheet" href="/informes/containers/assets/containers.css?v=20261019-1">
   <script src="/informes/containers/assets/containers.js?v=portia1"></script>
   <link rel="stylesheet" href="/informes/logra/assets/logra.css?v=20261019-1">
@@ -9424,7 +9424,12 @@ def som_web_home() -> HTMLResponse:
       const labels = { PENDIENTE:"Pendiente", APROBADO:"Aprobado", RECHAZADO:"Rechazado", APPROVED:"Aprobado", REJECTED:"Rechazado" };
       return labels[value] || value.replace(/_/g, " ");
     }
+    const hrHourFilters=["hrHourFilterMonth","hrHourFilterUser","hrHourFilterType","hrHourFilterStatus","hrHourFilterQ"];
+    function hrMonthLabel(month){
+      return month ? new Date(month+"-01T12:00:00").toLocaleDateString("es-CR",{month:"long",year:"numeric"}) : "Sin fecha";
+    }
     function hrFilteredHours() {
+      const month=valueFrom("hrHourFilterMonth");
       const user = valueFrom("hrHourFilterUser").toLowerCase();
       const tipo = valueFrom("hrHourFilterType").toUpperCase();
       const estado = valueFrom("hrHourFilterStatus").toUpperCase();
@@ -9432,6 +9437,7 @@ def som_web_home() -> HTMLResponse:
       return hrRows.filter(row => {
         const rowUser = String(row.usuario || "").toLowerCase();
         const rowTipo = String(row.tipo || "").toUpperCase();
+        if(month&&row.mes_envio!==month)return false;
         const rowEstado = String(row.estado || "PENDIENTE").toUpperCase();
         const blob = [row.id,row.usuario,row.tipo,row.fecha_inicio,row.fecha_fin,row.duracion_horas,row.referencia,row.actividad_detalle,row.estado].map(v => String(v || "").toLowerCase()).join(" ");
         if (user && rowUser !== user) return false;
@@ -9464,7 +9470,8 @@ def som_web_home() -> HTMLResponse:
       renderHrHoursView();
     }
     function clearHrHourFilters() {
-      ["hrHourFilterUser","hrHourFilterType","hrHourFilterStatus","hrHourFilterQ"].forEach(id => { if ($(id)) $(id).value = ""; });
+      hrHourFilters.forEach(id => { if ($(id)) $(id).value = ""; });
+      selectedHrHourIds.clear();
       renderHrHoursView();
     }
     function renderHrHoursView() {
@@ -9474,29 +9481,31 @@ def som_web_home() -> HTMLResponse:
         target.innerHTML = '<div class="status">Sin registros de horas para mostrar.</div>';
         return;
       }
-      const validIds = new Set(hrRows.map(hrHourId));
-      selectedHrHourIds = new Set(Array.from(selectedHrHourIds).filter(id => validIds.has(id)));
       const filtered = hrFilteredHours();
-      const filteredCounts = filtered.reduce((acc, row) => {
+      const oldTable=target.querySelector(".hr-hours-table");
+      const position=[oldTable?.scrollLeft||0,oldTable?.scrollTop||0];
+      const months=[...new Set(hrRows.map(r=>r.mes_envio).filter(Boolean))].sort().reverse();
+      selectedHrHourIds=new Set(filtered.map(hrHourId).filter(id=>selectedHrHourIds.has(id)));
+      const selectedRows = hrSelectedHours();
+      const scope=selectedRows.length?selectedRows:filtered;
+      const filteredCounts = scope.reduce((acc, row) => {
         acc.total += 1;
         acc.hours += Number(row.duracion_horas || 0);
         acc[hrHourStatusClass(row.estado)] += 1;
         return acc;
       }, { total:0, hours:0, pending:0, approved:0, rejected:0 });
-      const visibleUsers = Array.from(new Set(filtered.map(row => row.usuario).filter(Boolean)));
+      const visibleUsers = Array.from(new Set(scope.map(row => row.usuario).filter(Boolean)));
       const negotiatedHours = visibleUsers.reduce((sum, usuario) => {
         const policy = hrHourPolicyFor(usuario);
         return sum + Number(policy.horas_contratadas || policy.tope_ordinario || 0);
       }, 0);
-      const usedVisibleHours = filtered.reduce((sum, row) => {
+      const usedVisibleHours = scope.reduce((sum, row) => {
         return hrHourStatusClass(row.estado) === "rejected" ? sum : sum + Number(row.duracion_horas || 0);
       }, 0);
       const remainingHours = Math.max(negotiatedHours - usedVisibleHours, 0);
       const usagePct = negotiatedHours ? Math.min((usedVisibleHours / negotiatedHours) * 100, 999) : 0;
-      const activeFilters = ["hrHourFilterUser","hrHourFilterType","hrHourFilterStatus","hrHourFilterQ"].filter(id => Boolean(valueFrom(id))).length;
-      const userLabel = valueFrom("hrHourFilterUser") || "Todos";
+      const userLabel = visibleUsers.length===1?visibleUsers[0]:visibleUsers.length+" usuarios";
       const fmtHours = value => Number(value || 0).toLocaleString("en-US", { maximumFractionDigits:2 });
-      const selectedRows = hrSelectedHours();
       const visibleIds = filtered.map(hrHourId);
       const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedHrHourIds.has(id));
       const users = Array.from(new Set(hrRows.map(row => row.usuario).filter(Boolean))).sort((a,b) => String(a).localeCompare(String(b)));
@@ -9508,6 +9517,7 @@ def som_web_home() -> HTMLResponse:
           <td class="pick-col"><input class="row-pick" type="checkbox" ${selected ? "checked" : ""} onclick="event.stopPropagation();toggleHrHourSelection('${esc(id)}', this.checked)" /></td>
           <td>${esc(row.id)}</td>
           <td>${esc(row.usuario || "")}</td>
+          <td>${esc(hrMonthLabel(row.mes_envio))}</td>
           <td>${esc(row.tipo || "")}</td>
           <td>${esc(row.fecha_inicio || "")}</td>
           <td>${esc(row.fecha_fin || "")}</td>
@@ -9521,14 +9531,16 @@ def som_web_home() -> HTMLResponse:
         <div class="hr-request-summary">
           <div class="hr-kpi"><span>Usuario</span><strong>${esc(userLabel)}</strong></div>
           <div class="hr-kpi"><span>Horas negociadas</span><strong>${fmtHours(negotiatedHours)} h</strong></div>
-          <div class="hr-kpi"><span>Horas usadas visibles</span><strong>${fmtHours(usedVisibleHours)} h</strong></div>
-          <div class="hr-kpi"><span>Saldo disponible</span><strong>${fmtHours(remainingHours)} h</strong></div>
+          <div class="hr-kpi"><span>${selectedRows.length?"Horas seleccionadas":"Horas visibles"}</span><strong>${fmtHours(filteredCounts.hours)} h</strong></div>
+          <div class="hr-kpi"><span>Horas sin rechazadas</span><strong>${fmtHours(usedVisibleHours)} h</strong></div>
+          <div class="hr-kpi"><span>Saldo según filtro o selección</span><strong>${fmtHours(remainingHours)} h</strong></div>
           <div class="hr-kpi"><span>Uso negociación</span><strong>${fmtHours(usagePct)}%</strong></div>
-          <div class="hr-kpi"><span>Registros visibles</span><strong>${filteredCounts.total}</strong></div>
-          <div class="hr-kpi"><span>Pendientes visibles</span><strong>${filteredCounts.pending}</strong></div>
-          <div class="hr-kpi"><span>Filtros activos</span><strong>${activeFilters}</strong></div>
+          <div class="hr-kpi"><span>Pendientes</span><strong>${filteredCounts.pending}</strong></div>
+          <div class="hr-kpi"><span>Aprobados</span><strong>${filteredCounts.approved}</strong></div>
+          <div class="hr-kpi"><span>Rechazados</span><strong>${filteredCounts.rejected}</strong></div>
         </div>
         <div class="hr-hours-filters">
+          <label>Mes de envío<select id="hrHourFilterMonth" onchange="renderHrHoursView()"><option value="">Todos</option>${months.map(m=>`<option value="${esc(m)}" ${valueFrom("hrHourFilterMonth")===m?"selected":""}>${esc(hrMonthLabel(m))}</option>`).join("")}</select></label>
           <label>Usuario<select id="hrHourFilterUser" onchange="renderHrHoursView()"><option value="">Todos</option>${users.map(user => `<option value="${esc(user)}" ${valueFrom("hrHourFilterUser") === String(user) ? "selected" : ""}>${esc(user)}</option>`).join("")}</select></label>
           <label>Tipo<select id="hrHourFilterType" onchange="renderHrHoursView()"><option value="">Todos</option><option value="OPERACION" ${valueFrom("hrHourFilterType") === "OPERACION" ? "selected" : ""}>Operación</option><option value="INFORME" ${valueFrom("hrHourFilterType") === "INFORME" ? "selected" : ""}>Informe</option></select></label>
           <label>Estado<select id="hrHourFilterStatus" onchange="renderHrHoursView()"><option value="">Todos</option><option value="PENDIENTE" ${valueFrom("hrHourFilterStatus") === "PENDIENTE" ? "selected" : ""}>Pendiente</option><option value="APROBADO" ${valueFrom("hrHourFilterStatus") === "APROBADO" ? "selected" : ""}>Aprobado</option><option value="RECHAZADO" ${valueFrom("hrHourFilterStatus") === "RECHAZADO" ? "selected" : ""}>Rechazado</option></select></label>
@@ -9537,26 +9549,36 @@ def som_web_home() -> HTMLResponse:
         </div>
         <div class="hr-hours-selection">
           <label><input type="checkbox" ${allSelected ? "checked" : ""} onchange="toggleAllHrHours(this.checked)" /> Seleccionar todo</label>
-          <span>${filtered.length} visible(s) · ${selectedRows.length} seleccionado(s)</span>
+          <span aria-live="polite">${filtered.length} visibles · ${selectedRows.length} seleccionados · ${fmtHours(filteredCounts.hours)} h ${selectedRows.length?"seleccionadas":"visibles"}</span>
         </div>
         <div class="table-wrap hr-hours-table">
           <table>
-            <thead><tr><th class="pick-col"></th><th>id</th><th>usuario</th><th>tipo</th><th>inicio</th><th>fin</th><th>horas</th><th>referencia</th><th>actividad</th><th>estado</th></tr></thead>
-            <tbody>${rowsHtml || `<tr><td colspan="10">Sin registros para los filtros seleccionados.</td></tr>`}</tbody>
+            <thead><tr><th class="pick-col"></th><th>id</th><th>usuario</th><th>Mes de envío</th><th>tipo</th><th>inicio</th><th>fin</th><th>horas</th><th>referencia</th><th>actividad</th><th>estado</th></tr></thead>
+            <tbody>${rowsHtml || `<tr><td colspan="11">Sin registros para los filtros seleccionados.</td></tr>`}</tbody>
           </table>
         </div>`;
       enhanceExcelTables(target);
+      if(oldTable)target.querySelector(".hr-hours-table").scrollTo(...position);
     }
     async function loadHrHours() {
+      const view=$("hrHoursView");
       try {
         const summary = await getJSON("/hr/ot-log/summary").catch(() => null);
+        if(!view?.isConnected)return;
         hrHourPolicies = new Map(rowsList(summary).map(row => [String(row.usuario || "").toLowerCase(), row]));
-        const payload = await getJSON("/hr/ot-log/?page=1&page_size=100");
-        hrRows = rowsList(payload);
+        const result=new Map();
+        for(let page=1;;page++){
+          const payload=await getJSON("/hr/ot-log/?page="+page+"&page_size=200");
+          if(!view.isConnected)return;
+          const batch=rowsList(payload);
+          batch.forEach(row=>result.set(hrHourId(row),row));
+          if(!batch.length||page*200>=Number(payload.total||0))break;
+        }
+        hrRows = [...result.values()];
         selectedHrHourIds = new Set();
         renderHrHoursView();
       } catch (err) {
-        $("hrHoursView").innerHTML = `<div class="status error">${esc(err.message)}</div>`;
+        if(view?.isConnected)view.innerHTML = `<div class="status error">${esc(err.message)}</div>`;
       }
     }
     async function createHrHour() {
@@ -9593,7 +9615,8 @@ def som_web_home() -> HTMLResponse:
       await loadHrHours();
     }
     function downloadHrHoursExcel() {
-      const rows = hrFilteredHours().map(row => ({
+      const rows = (selectedHrHourIds.size?hrSelectedHours():hrFilteredHours()).map(row => ({
+        mes_envio:row.mes_envio,
         id:row.id,
         usuario:row.usuario,
         tipo:row.tipo,
@@ -9605,7 +9628,7 @@ def som_web_home() -> HTMLResponse:
         estado:hrHourStatusLabel(row.estado)
       }));
       if (!rows.length) return alert("No hay horas para exportar.");
-      downloadExcelFile(`hhrr_horas_${new Date().toISOString().slice(0,10)}.xls`, rows, ["id","usuario","tipo","inicio","fin","horas","referencia","actividad","estado"], "HHRR - registro de horas");
+      downloadExcelFile(`hhrr_horas_${new Date().toISOString().slice(0,10)}.xls`, rows, ["id","usuario","mes_envio","tipo","inicio","fin","horas","referencia","actividad","estado"], "HHRR - registro de horas");
     }
     function renderHrPayslips() {
       $("hrViewTitle").textContent = "Colillas de Pago";
