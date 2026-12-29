@@ -8,7 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from psycopg2.extras import Json, RealDictCursor
@@ -31,7 +31,8 @@ def context(x_company_code: str = Header(default="MSL-CR"), user=Depends(get_cur
     if not _has_visual_permission(user["usuario"], user["rol"], "informes", "view"):
         raise HTTPException(403, "Sin permiso para Informes")
     editable = any(_has_visual_permission(user["usuario"], user["rol"], "informes", a) for a in ("edit", "create"))
-    return {"company": company_code(header_value=x_company_code), "user": user["usuario"], "editable": editable}
+    return {"company": company_code(header_value=x_company_code), "user": user["usuario"], "editable": editable,
+            "shift_admin": str(user["rol"]).lower() in ("master","admin")}
 
 
 def writer(ctx=Depends(context)):
@@ -238,7 +239,8 @@ def bootstrap(q: str = Query(default="", max_length=100), ctx=Depends(context), 
             AND (buque_contenedor ILIKE %s OR consec::text ILIKE %s) ORDER BY consec DESC LIMIT 100""",
                     (ctx["company"], "%" + q + "%", "%" + q + "%"))
         services = cur.fetchall()
-    return dict(projects=projects, drivers=drivers, companies=companies, services=services, editable=ctx["editable"])
+    return dict(projects=projects, drivers=drivers, companies=companies, services=services, editable=ctx["editable"],
+                shift_admin=ctx.get("shift_admin",False), company=ctx["company"])
 
 
 def validate_service(cur, sid, ctx):
@@ -413,6 +415,41 @@ def export_workbook(p, sheets):
     wb.save(out)
     out.seek(0)
     return out
+
+
+@router.post("/tally/projects/{pid}/shifts")
+def shifts(pid: int, first: Date = Form(...), last: Date = Form(...),
+           internal: str = Form("",max_length=4000), files: list[UploadFile] = File(...),
+           company: str = Form(...), service: str = Form(""),
+           ctx=Depends(context), conn=Depends(get_db)):
+    from services.tally_shifts import build
+    if not ctx.get("shift_admin") or company != ctx["company"]:
+        raise HTTPException(403,"Solo administración de la empresa activa")
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        p=project(cur,pid,ctx)
+        if service != str(p.get("service_id") or ""):
+            raise HTTPException(409,"Cambió el servicio. Recargue el proyecto.")
+    if len(files)>12:
+        raise HTTPException(422,"Máximo 12 archivos")
+    data=[]
+    remaining=10_000_000
+    for file in files:
+        name=file.filename or ""
+        if not name.lower().endswith((".txt",".xlsx")):
+            raise HTTPException(422,"Use TXT o XLSX")
+        raw=file.file.read(remaining+1)
+        remaining-=len(raw)
+        if remaining<0:
+            raise HTTPException(413,"Máximo 10 MB en total")
+        data.append((name,raw))
+    try:
+        result=build(f"{company} / {p['name']} / Tally {pid} / {service}",data,first,last,internal)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(422,"Revise el formato de la planilla y los chats UTF-8") from exc
+    return StreamingResponse(result, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Cache-Control":"no-store","Content-Disposition":f"attachment; filename=Turnos-{pid}.xlsx"})
 
 
 @router.get("/tally/projects/{pid}/excel")

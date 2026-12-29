@@ -17,13 +17,17 @@ async function run(){
    if(scroll)window.testRows=Array.from({length:1500},(_,i)=>i+1);
    const projects=[{id:1,name:'MV LAURA',holds:[1,4],revision:0},{id:2,name:'OTHER OPERATION',holds:[1],revision:0}];
    await SOMTally.mount(document.querySelector('#app'),{user:'test',company:'TEST',headers:()=>({}),
-    getJSON:async p=>p==='/tally/bootstrap'?{projects,drivers:[],companies:['AEGRA','GUEAL','MANEJOS'],services:[],editable:true}:{revision:0,drivers:[{plate:'123',driver:p.includes('/1/sheets')?'LAURA DRIVER':'OTHER DRIVER'}],rows:(window.testRows||[80,79,78,81,77]).map(n=>({id:crypto.randomUUID(),stowage:String(n),plate:'123',date:'2026-10-16'}))},
+    getJSON:async p=>p==='/tally/bootstrap'?{projects,drivers:[],companies:['AEGRA','GUEAL','MANEJOS'],services:[],editable:true,shift_admin:true,company:'TEST'}:{revision:0,drivers:[{plate:'123',driver:p.includes('/1/sheets')?'LAURA DRIVER':'OTHER DRIVER'}],rows:(window.testRows||[80,79,78,81,77]).map(n=>({id:crypto.randomUUID(),stowage:String(n),plate:'123',date:'2026-10-16'}))},
     sendJSON:async(method,path,body)=>{window.saveAttempts=(window.saveAttempts||0)+1;if(window.failNextSave){window.failNextSave=false;throw Error('Sin conexion');}window.savedRows=body.rows;return {revision:1};},postJSON:async()=>({})});
   },!!process.env.TALLY_SCROLL);
   assert.deepEqual(await page.evaluate(()=>SOMTally.metrics([80,79,78,81,77].map(n=>({id:String(n),stowage:String(n)})))),{count:5,max:81,missing:76,duplicates:0,invalid:0});
   assert.deepEqual(await page.evaluate(()=>SOMTally.metrics([{stowage:'1'},{stowage:'1'},{stowage:'3'},{plate:'123'},{}])),{count:4,max:3,missing:1,duplicates:1,invalid:1});
   assert.equal(await page.evaluate(()=>SOMTally.metrics([{stowage:'con secutivo #12'}]).max),12);
   await page.getByText('LAURA DRIVER',{exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'Jornadas y costos'}).click();
+  assert.match(await page.locator('dialog[open] strong').innerText(),/MV LAURA/);
+  assert(await page.locator('dialog [data-som-chat]').isVisible());
+  await page.locator('dialog [data-close]').click();
   await page.getByText('16/10/2026',{exact:true}).first().waitFor();
   if(process.env.TALLY_SCROLL){
    const holder=page.locator('.tabulator-tableholder');

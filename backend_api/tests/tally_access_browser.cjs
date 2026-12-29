@@ -23,6 +23,7 @@ const assets=path.resolve(__dirname,'../assets/tally');
   });
   await page.goto('https://tally.test/tally-access#'+'a'.repeat(43));
   await page.getByRole('tab',{name:'Bodega 1',exact:true}).waitFor();
+  assert(await page.locator('#tallyShifts').isHidden());
   assert.equal(await page.locator('header strong').innerText(),'MCI - sharon.orocu');
   assert.equal(await page.title(),'Tally MCI - sharon.orocu');
   assert.equal(await page.getByText('PATRICIA PRIVATE DRAFT',{exact:true}).count(),0);
