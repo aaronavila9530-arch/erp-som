@@ -11,6 +11,38 @@ from services.tally_shifts import build
 
 
 class ShiftTests(unittest.TestCase):
+    def test_general_roll_call_and_follow_up(self):
+        chat = """23/12/2026, 00:59 - Ana: Ya en puesto
+Ana Mora
+Eva Ruiz
+Luis Soto
+23/12/2026, 01:00 - Coordinación: Ya en puesto
+Ana Mora
+Eva Ruiz
+Luis Soto
+23/12/2026, 06:03 - Coordinación: José Ruiz
+Luz Díaz
+Marta Soto
+Quedan en puestos
+23/12/2026, 07:16 - Coordinación: 3:José Ruiz
+1: Luz Díaz
+5:Marta Soto
+Quedan en puestos
+23/12/2026, 18:26 - Coordinación: Bodega 1
+Ana Mora
+18 a 06
+Bodega 5
+Eva Ruiz
+18 a 06
+Bodega #3
+Luis Soto
+De 18:00 a 6:00"""
+        rows=build('Test',[('general.txt',chat.encode())],date(2026,12,23),date(2026,12,24),'',preview=True)['rows']
+        self.assertEqual(len(rows),9)
+        self.assertEqual({r[0]:r[1] for r in rows[3:6]}, {'José Ruiz':'B3','Luz Díaz':'B1','Marta Soto':'B5'})
+        self.assertEqual(rows[0][2:4],['2026-12-23T01:00:00','2026-12-23T06:00:00'])
+        self.assertEqual(rows[-1][3],'2026-12-24T06:00:00')
+
     def test_table_roundtrip(self):
         rows=[['Isa','B1','2026-01-01T18:00:00','2026-01-02T06:00:00','Principal','MSL'],
               ['Isa','B2','2026-01-01T19:00:00','2026-01-01T20:00:00','Doble','MSL']]

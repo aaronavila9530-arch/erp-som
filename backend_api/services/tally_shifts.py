@@ -109,6 +109,46 @@ def roster(body, sender):
             yield name,post,match
 
 
+def collective(body):
+    """Extract named assignments, never substitute the coordinator as worker."""
+    lines=[' '.join(s.split()) for s in body.splitlines() if s.strip()]
+    text=key(body)
+    if '?' in body or SPAN.search(body) or not re.search(
+            r'\b(?:ya en puesto|quedan en puestos?|quedamos en puesto|b\d+|bodegas)\b',text):
+        return []
+    members=[]
+    for i,line in enumerate(lines):
+        post=''
+        pair=re.fullmatch(r'(\d+|filtro|digitando)\s*:\s*(.+)',line,re.I)
+        if pair:
+            prefix,line=pair.groups()
+            post='B'+prefix if prefix.isdigit() else 'Filtro 1' if key(prefix)=='filtro' else 'Digitación'
+        elif 'ya en puesto' not in text and 'quedan en puesto' not in text:
+            j=i+1 if 'quedamos en puesto' in text else i-1
+            near=key(lines[j]) if 0<=j<len(lines) else ''
+            if re.fullmatch(r'b\d+',near):
+                post=near.upper()
+            elif near=='primer filtro':
+                post='Filtro 1'
+            elif 'bodegas' in text:
+                line=re.sub(r'\s+bodegas$','',line,flags=re.I)
+                numbers=[]
+                for item in lines[i+1:]:
+                    if not item.isdigit():
+                        break
+                    numbers.append('B'+item)
+                if not numbers:
+                    continue
+                post='/'.join(numbers)
+            else:
+                continue
+        line=unicodedata.normalize('NFKC',line)
+        if (re.fullmatch(r'[a-z]+(?: [a-z]+){1,3}',key(line))
+                and not re.search(r'\b(buenos|buenas|puesto|puestos|filtro|turno|bodega|entrada|salida|gracias|equipo|compa[n]+eros)\b',key(line))):
+            members.append((line.title(),post))
+    return members if len(members)>=2 else []
+
+
 def infer(notes, first, last, internal, issues):
     from collections import defaultdict
     labels={key(n):n.strip() for n in internal.splitlines() if n.strip()}
@@ -119,8 +159,7 @@ def infer(notes, first, last, internal, issues):
     events=[]
     result={}
     close=None
-    if notes and not any(re.search(r'\bb(?:odega)?\s*(?:numero|#)?\s*0*\d+\b',key(file)) for file,*_ in notes):
-        issues.append('Sin chats individuales de bodega. Si existen, agregue los grupos antes de liquidar las jornadas.')
+    lists=[]
     def hold(text):
         m=re.search(r'\bb(?:odega)?\s*(?:numero|#)?\s*0*(\d+)\b',key(text))
         return 'B'+m[1] if m else ''
@@ -145,6 +184,9 @@ def infer(notes, first, last, internal, issues):
         if area and re.search(r'\bparo\b|reinic|sin camiones|acaba de llegar',text):
             activity[stamp.date(),area,sender].append((stamp,source))
         lines=[x.strip() for x in body.splitlines() if x.strip()]
+        if not area and (members:=collective(body)):
+            lists.append((stamp,members,source))
+            continue
         if not area and not SPAN.search(body) and len(lines)>3:
             reverse='quedamos en puesto' in text
             for idx,line in enumerate(lines):
@@ -301,6 +343,51 @@ def infer(notes, first, last, internal, issues):
                 issues.append(f'Sin salida individual: {display} {post} {stamp}')
                 continue
             add(display,post,start,end,'Estimación por avisos: '+source+' / '+ref)
+    # Combine a roll call and its later breakdown only when several names agree.
+    batches=[]
+    for stamp,members,source in lists:
+        names={tuple(key(n).split()[:2]) for n,_ in members}
+        for when,people,refs in reversed(batches):
+            if stamp-when<=timedelta(minutes=90) and len(names & people.keys())>=2:
+                break
+        else:
+            people,refs={},[]
+            batches.append((stamp,people,refs))
+        refs.append((stamp,source))
+        for name,post in members:
+            ident=tuple(key(name).split()[:2])
+            if ident in people:
+                old,previous=people[ident]
+                if previous and post and previous!=post:
+                    issues.append(f'{name} {stamp}: {previous} y {post}, revisar doble puesto.')
+                    post=previous+'/'+post
+                name=old
+                post=post or previous
+            people[ident]=(name,post)
+    for when,people,refs in batches:
+        start=cut(when,'Bodega')
+        for repeated,_ in refs[1:]:
+            if repeated.minute==0 and repeated-when<=timedelta(minutes=1):
+                start=repeated
+        boundary=start.replace(hour=6,minute=0,second=0)
+        while boundary<=start:
+            boundary+=timedelta(hours=12)
+        relief=any(abs(t-boundary)<=timedelta(minutes=30) for t,_,_ in batches) or any(
+            p.startswith('B') and a==boundary for _,p,a,*_ in result.values())
+        end=close if close and start<close<=boundary else boundary if relief else None
+        for ident,(name,post) in people.items():
+            variants={n for n,_,_,_,_,_ in result.values() if key(n).startswith(key(name)+' ')}
+            if len(variants)==1:
+                name=variants.pop()
+            post=post or 'Bodega'
+            active=[(n,p) for n,p,a,b,_,_ in result.values() if a<(end or boundary) and start<b]
+            if any(key(n)==key(name) for n,p in active):
+                continue
+            if not end or post=='Digitación' or any(p==post and post!='Bodega' for n,p in active):
+                issues.append(f'Lista colectiva {when}: verificar {name} ({post}), sin sumar.')
+                continue
+            issues.append(f'Estimación colectiva: {name}, {post}, {start} a {end}. Validar relevo.')
+            add(name,post,start,end,'Estimación colectiva por relevo o cierre: '+' / '.join(r for _,r in refs))
     return sorted(result.values(),key=lambda row:row[2])
 
 
@@ -390,7 +477,7 @@ def build(label, files, first, last, internal, rate=3000, *, preview=False, edit
                     annex.column_dimensions[letter].width=max(22,annex.column_dimensions[letter].width,min(75,len(str(item.value))+2))
         source_book.close()
     if not plans and notes:
-        issues.append('Solo chat: propuestas parciales por remitente. Verificar identidades, listas colectivas y horas en Avisos. No facturar sin planilla validada.')
+        issues.append('Solo chat: propuestas individuales y colectivas. Verificar identidades, relevos y horas en Avisos. No facturar sin planilla validada.')
     if not staff:
         issues.append('Sin personal interno indicado. Verifique la tarifa en colones.')
     for name,post,start,end,kind,source in sorted(entries,key=lambda r:r[2]):
